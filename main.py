@@ -2,7 +2,8 @@
 python main.py serve [--host 127.0.0.1] [--port 8000]
 python main.py page
 python main.py log [--days 7] [--every 60] [--fee 0.001] [--file logs/prices.csv]
-python main.py report [--file logs/prices.csv]"""
+python main.py report [--file logs/prices.csv]
+python main.py study [--file logs/week.csv]"""
 
 import argparse
 import sys
@@ -12,6 +13,12 @@ from arbitrage.depth import best_amount, fetch_trades
 from arbitrage.logger import log_prices, summarise
 from arbitrage.page import saved_page
 from arbitrage.rates import SOURCES, RatesUnavailable, get_quotes
+from arbitrage.study import length_of, read_log, save_study, study
+
+
+def write_page():
+    with open("docs/index.html", "w", encoding="utf-8") as file:
+        file.write(saved_page())
 
 
 def main():
@@ -33,6 +40,8 @@ def main():
     log_command.add_argument("--file", default="logs/prices.csv")
     report_command = commands.add_parser("report", help="summarise a log file")
     report_command.add_argument("--file", default="logs/prices.csv")
+    study_command = commands.add_parser("study", help="turn a log into results on the screen")
+    study_command.add_argument("--file", default="logs/week.csv")
     options = parser.parse_args()
 
     if options.command == "serve":
@@ -45,8 +54,7 @@ def main():
         return
 
     if options.command == "page":
-        with open("docs/index.html", "w", encoding="utf-8") as file:
-            file.write(saved_page())
+        write_page()
         print("Wrote docs/index.html")
         return
 
@@ -59,6 +67,21 @@ def main():
             print("Stopped. Run the same command to continue.")
         except ValueError as error:
             sys.exit(f"Error: {error}")
+        return
+
+    if options.command == "study":
+        try:
+            result = study(read_log(options.file))
+        except (OSError, ValueError, KeyError) as error:
+            sys.exit(f"Error: {error}")
+        save_study(result)
+        write_page()
+        print(f"{result['scans']} scans over {length_of(result)}, {result['failed']} failed")
+        for fee, part in result["fees"]:
+            print(f"  a loop pays at {fee:g}% per trade: {part}% of scans")
+        if result["median_lifetime"] is not None:
+            print(f"  a loop stays the best one for {result['median_lifetime']:g} seconds (median)")
+        print("Saved to data/study.json and docs/index.html")
         return
 
     if options.command == "report":

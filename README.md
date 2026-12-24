@@ -61,6 +61,19 @@ A five-minute live run on GitHub's servers (24 Dec 2026, 19:05 to 19:10 UTC, abo
 
 So price gaps are common, and fees are what remove them. Five minutes is a check, not a study: use `log` and `report` to measure a week.
 
+## From a log to results
+
+```
+python main.py log --days 7 --every 5 --file logs/week.csv
+python main.py study --file logs/week.csv
+```
+
+`study` answers three questions and puts the results on the screen under real Binance prices:
+
+- At which fees would a loop have paid, and in how many scans?
+- How many loops were still there one second later?
+- How long does one loop stay the best one? Only stretches seen from start to end are counted.
+
 ## Order size
 
 Quotes can carry `bid_size` and `ask_size` (in the base currency). Each loop then reports `max_start`, `max_profit` and `limited_by`, the trade that sets the limit. If a trade accepts at most `C`, and 1 starting unit has grown to `m` by then, you can start with at most `C / m`. The smallest limit wins. If any size is missing, all three are `null`.

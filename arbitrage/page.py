@@ -11,6 +11,7 @@ from arbitrage.detector import (all_profitable_loops, break_even_fee, describe_l
                                 find_arbitrage, reprice)
 from arbitrage.graph import build_edges
 from arbitrage.rates import get_quotes
+from arbitrage.study import length_of, load_study
 
 # source: (menu text, title of the rate feed)
 SOURCES = {"forex": ("Simulated forex", "SIMULATED RATE FEED"),
@@ -67,7 +68,7 @@ dt{color:#b9bdc7}dt::after{content:":"}dd{margin:0;font-weight:700}
 .graph .thin{fill:#c0c4cd;font-size:14.5px;paint-order:stroke;stroke:var(--panel);stroke-width:4px}.graph .rate{font-size:16.5px}.graph .name{font-size:19px}
 .glow{filter:drop-shadow(0 0 6px color-mix(in srgb,var(--tone) 75%,transparent))}
 .note{color:var(--soft);margin:0;padding:10px 14px}
-.loops{overflow-x:auto}.loops td,.loops th{padding:9px 14px;text-align:right;white-space:nowrap;border-top:1px solid var(--line)}.loops tr>:first-child{text-align:left}.loops h2{padding:10px 14px}
+.loops{overflow-x:auto}.loops td,.loops th{padding:9px 14px;text-align:right;white-space:nowrap;border-top:1px solid var(--line)}.loops tr>:first-child{text-align:left}.loops h2{padding:10px 14px}.pairs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:0 24px;align-items:start}.pairs td{white-space:normal}
 @media(max-width:860px){.view{grid-template-columns:minmax(0,1fr)}.side{order:9;position:static;height:auto}.rail{display:none}.inner{display:block}.fee .drop{right:auto;left:0}.status dl{gap:0 20px}.status dl div+div{border:0;padding:0;margin-left:0}}
 @media(max-width:560px){.charts{grid-template-columns:minmax(0,1fr)}.feed{font-size:18px}.graph .thin,.graph .box{display:none}.graph .rate{font-size:27px}.graph .name{font-size:23px}.fee summary,.hold{height:44px}}
 """
@@ -527,6 +528,61 @@ def draw_loops(loops, path):
     return f"<h2>Loops that pay</h2><table><tr><th>Trades<th>Profit<th>Most in<th>Profit on that{rows}</table>"
 
 
+def draw_proof(path, edges):
+    """The sum Bellman-Ford does: a loop pays when its weights add up to less than zero."""
+    if path is None:
+        return ""
+    rates = {}
+    for edge in edges:
+        trade = (edge.source, edge.target)
+        rates[trade] = max(edge.rate, rates.get(trade, 0))
+    rows = ""
+    total = 0
+    for i in range(len(path) - 1):
+        rate = rates[(path[i], path[i + 1])]
+        total -= math.log(rate)
+        rows += (f"<tr><td>{escape(path[i])} > {escape(path[i + 1])}<td>{number(rate)}"
+                 f"<td>{signed(-math.log(rate))}<td>{signed(total)}")
+    if total < 0:
+        verdict = "below zero, so this is a negative cycle and the loop pays"
+    else:
+        verdict = "not below zero, so the loop loses money"
+    return (f'<section class="loops" tabindex="0" aria-label="Why"><h2>Why: the weights of this loop</h2><table>'
+            f"<tr><th>Trade<th>Rate after fee<th>Weight = &minus;log(rate)<th>Running total{rows}</table>"
+            f'<p class="note">The total is <b class="{colour(-total)}">{signed(total)}</b>, {verdict}. '
+            f"Turned back into money: e<sup>{signed(-total)}</sup> &minus; 1 = "
+            f"{percent((math.exp(-total) - 1) * 100)}.</p></section>")
+
+
+def signed(value):
+    return f"{value:+.6f}".replace("-", "\u2212")
+
+
+def draw_study(result):
+    """Results of a recorded log. Drawn only when a log has been studied."""
+    if result is None:
+        return ""
+    fees = "".join(f"<tr><td>{fee:g}%<td>{part:g}%" for fee, part in result["fees"])
+    facts = [("Highest fee any loop could survive", f"{result['highest_fee']:g}%"),
+             ("Usual (median) break-even fee", f"{result['median_fee']:g}%")]
+    if result["rechecked"]:
+        facts.append(("Loops still paying a second later, before fees", f"{result['still_there']:g}%"))
+    if result["lifetimes"]:
+        facts.append(("Usual (median) time as the best loop", f"{result['median_lifetime']:g} s"))
+        facts += [(f"Best loops lasting {seconds} s or more", f"{part:g}%") for seconds, part in result["lasting"]]
+    facts.append(("Currencies seen most in loops", ", ".join(escape(name) for name, _ in result["currencies"][:4])))
+    rows = "".join(f"<tr><td>{name}<td>{value}" for name, value in facts)
+    chart = ""
+    known = [(hour, value) for hour, value in enumerate(result["hours"]) if value is not None]
+    if len(known) >= 6:
+        chart = draw_chart("Average break-even fee by hour, UTC", [value for _, value in known],
+                           [f"{hour:02d}:00" for hour, _ in known], 4)
+    return (f'<section class="loops" tabindex="0" aria-label="Results"><h2>Recorded live: {result["scans"]:,} scans '
+            f'over {length_of(result)} from {result["first"][:10]}</h2><div class="pairs">'
+            f"<table><tr><th>Fee per trade<th>Scans where a loop pays{fees}</table>"
+            f"<table><tr><th>Measured<th>Result{rows}</table></div></section>{chart}")
+
+
 def draw_view(source, quotes, fee, view_id, menu, fee_menu):
     edges = build_edges(quotes, fee)
     loops = find_arbitrage(edges)
@@ -553,7 +609,9 @@ def draw_view(source, quotes, fee, view_id, menu, fee_menu):
             f"<dl>{status_numbers(source, loops, path, edges, limit)}</dl>{fee_menu}</div>"
             f"{draw_graph(quotes, path, fee, view_id)}</div>"
             f'<div id="fees{view_id}">{fees}</div>'
-            f'<div class="loops" id="loops{view_id}" tabindex="0" aria-label="Loops">{draw_loops(loops, path)}</div></main>')
+            f'<div class="loops" id="loops{view_id}" tabindex="0" aria-label="Loops">{draw_loops(loops, path)}</div>'
+            f"{draw_proof(path, edges)}"
+            f'{"" if source in ("forex", "sample") else draw_study(load_study())}</main>')
 
 
 def whole_page(extra_head, body):
