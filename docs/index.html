@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Currency arbitrage detector</title>
-<meta name="claude:search" content="Interactive currency arbitrage detector. Currencies are drawn as a circle of nodes, and a profitable loop found by Bellman-Ford is drawn in pink. Move the fee slider to see when the best loop disappears. Shows each trade, the maximum amount, and a C++ versus Python benchmark.">
+<meta name="claude:search" content="Interactive currency arbitrage detector. Currencies are drawn as a circle of nodes, and a profitable loop found by Bellman-Ford is drawn in pink. Move the fee slider to see when the best loop disappears. Shows each trade, a five-minute live result, the maximum amount, and a C++ versus Python benchmark.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@500&display=swap">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#dff1f7,#06222e);--ink:light-dark(#06222e,#e6f5fa);--soft:light-dark(#3b5a67,#a3c3cf);--line:light-dark(#a9cbd7,#24505f);--hot:light-dark(#c4004f,#ff6aa5);--node:light-dark(#fff,#0d3342)}
@@ -49,14 +49,24 @@ button{font:inherit;min-height:44px;padding:8px 16px;border:1px solid var(--ink)
   </div>
 </section>
 <style>
-#steps{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:16px 24px}
-#steps li{border-top:2px solid var(--ink);padding-top:10px}
-#steps b{display:block;font:500 22px/1.2 "Space Grotesk",system-ui,sans-serif;overflow-wrap:anywhere}
-#steps small{font-size:14px;color:var(--soft)}
+.cols{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:16px 24px}
+.cols li{border-top:2px solid var(--ink);padding-top:10px}
+.cols b{display:block;font:500 22px/1.2 "Space Grotesk",system-ui,sans-serif;overflow-wrap:anywhere}
+.cols small{font-size:14px;color:var(--soft)}
 </style>
 <section>
   <h2 id="stepsTitle"></h2>
-  <ol id="steps"></ol>
+  <ol id="steps" class="cols"></ol>
+</section>
+<section>
+  <h2>In five minutes of live prices, no loop survived a 0.1% fee</h2>
+  <ul class="cols">
+    <li><b>61 of 61 scans</b><small>had a loop before fees</small></li>
+    <li><b>48 of 61 loops</b><small>still paid one second later, before fees</small></li>
+    <li><b>0 of 61 scans</b><small>had a loop after a 0.1% fee per trade</small></li>
+    <li><b>0.0265% per trade</b><small>was the highest fee any loop could survive</small></li>
+  </ul>
+  <p style="margin-top:16px">Binance, 24 Dec 2026, 19:05 to 19:10 UTC, one scan every five seconds. Five minutes is a check, not a study.</p>
 </section>
 <style>
 .bar{display:grid;grid-template-columns:70px minmax(0,1fr);gap:12px;align-items:center;margin-top:10px}
@@ -106,10 +116,14 @@ async function loadLive() {
 
 function drawGraph(edges, cycle) {
   const svg = $("graph"), w = svg.clientWidth, h = Math.min(w * .92, 560);
-  const names = [...new Set(edges.map(e => e.source))], r = names.length > 9 ? 21 : 29;
+  const names = [...new Set(edges.map(e => e.source))], r = names.length <= 9 ? 29 : w < 480 ? 17 : 21;
   const at = {};
+  // Seat neighbours apart: the busiest currencies come first and would crowd one corner.
+  const gcd = (a, b) => b ? gcd(b, a % b) : a;
+  let step = names.length > 6 ? Math.floor(names.length * .4) : 1;
+  while (gcd(step, names.length) > 1) step++;
   names.forEach((n, i) => {
-    const angle = 2 * Math.PI * i / names.length - Math.PI / 2;
+    const angle = 2 * Math.PI * (i * step % names.length) / names.length - Math.PI / 2;
     at[n] = [w / 2 + (w / 2 - r - 6) * Math.cos(angle), h / 2 + (h / 2 - r - 6) * Math.sin(angle)];
   });
   const inLoop = new Set((cycle || []).map(e => e.source));
@@ -122,13 +136,13 @@ function drawGraph(edges, cycle) {
   (cycle || []).forEach((e, i) => {
     const [a, b] = [at[e.source], at[e.target]], d = Math.hypot(b[0] - a[0], b[1] - a[1]);
     const u = [(b[0] - a[0]) / d, (b[1] - a[1]) / d], p = k => [a[0] + u[0] * k, a[1] + u[1] * k];
-    const s = p(r + 2), t = p(d - r - 4), m = p(d * .4);
+    const s = p(r + 2), t = p(d - r - 4), m = p(r + 18);
     out += `<line class="flow" x1="${s[0]}" y1="${s[1]}" x2="${t[0]}" y2="${t[1]}" stroke="var(--hot)" stroke-width="4" marker-end="url(#tip)"/>`;
-    labels += `<circle cx="${m[0]}" cy="${m[1]}" r="13" fill="var(--hot)"/><text x="${m[0]}" y="${m[1]}" fill="var(--bg)" font-size="14">${i + 1}</text>`;
+    labels += `<circle cx="${m[0]}" cy="${m[1]}" r="10" fill="var(--bg)" stroke="var(--hot)" stroke-width="2"/><text x="${m[0]}" y="${m[1]}" fill="var(--hot)" font-size="13">${i + 1}</text>`;
   });
   for (const n of names) {
     const [x, y] = at[n], on = inLoop.has(n);
-    out += `<circle cx="${x}" cy="${y}" r="${r}" fill="${on ? "var(--hot)" : "var(--node)"}" stroke="${on ? "var(--hot)" : "var(--ink)"}" stroke-width="1.5"/><text x="${x}" y="${y}" font-size="${r > 25 ? 15 : 11}" fill="${on ? "var(--bg)" : "var(--ink)"}">${n}</text>`;
+    out += `<circle cx="${x}" cy="${y}" r="${r}" fill="${on ? "var(--hot)" : "var(--node)"}" stroke="${on ? "var(--hot)" : "var(--ink)"}" stroke-width="1.5"/><text x="${x}" y="${y}" font-size="${r > 25 ? 15 : r > 20 ? 11 : 10}" fill="${on ? "var(--bg)" : "var(--ink)"}">${n}</text>`;
   }
   svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
   svg.style.height = h + "px";

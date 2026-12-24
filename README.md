@@ -44,7 +44,16 @@ Dijkstra cannot do this: it assumes no negative weights.
 | 0.0019% | the last loop disappears |
 | 0.1% | nothing |
 
-This is one moment, not a study. `log` and `report` exist to measure it over time.
+A five-minute live run on GitHub's servers (24 Dec 2026, 19:05 to 19:10 UTC, about 97 pairs, one scan every 5 seconds):
+
+| Measured | Result |
+|---|---|
+| Scans with a loop before fees | 61 of 61 |
+| Those loops still profitable one second later, before fees | 48 of 61 |
+| Scans with a loop after a 0.1% fee | 0 of 61 |
+| Highest fee any loop could survive | 0.0265% per trade |
+
+So price gaps are common, and fees are what remove them. Five minutes is a check, not a study: use `log` and `report` to measure a week.
 
 ## Order size
 
