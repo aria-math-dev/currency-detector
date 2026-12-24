@@ -10,11 +10,12 @@ Finds loops of currency conversions that end with more money than they started w
 
 ```
 python main.py scan                          # made-up quotes with a planted loop
+python main.py scan --source forex           # simulated forex market with a planted loop
 python main.py scan --source snapshot        # real Binance prices, 24 Dec 2026
 python main.py scan --source binance         # live Binance prices
 python main.py scan --source binance --depth # also use deeper order book levels
 python main.py serve                         # trading screen and REST API on http://127.0.0.1:8000
-python main.py page                          # rebuild docs/index.html from the saved prices
+python main.py page                          # rebuild docs/index.html from simulated and saved prices
 python main.py log --days 7                  # record live prices every minute
 python main.py report                        # summarise the recording
 python benchmark.py                          # C++ against Python (needs g++)
@@ -34,6 +35,10 @@ python -m unittest                           # tests (the C++ tests need g++)
 Dijkstra cannot do this: it assumes no negative weights.
 
 **Complexity.** Detection is `O(V * E)` at worst, but stops at the first pass that finds a cycle or changes nothing. The full search grows quickly with loop length, which is why it is limited to 4 trades and only runs when a loop exists. In the saved real prices, allowing 6 trades finds nothing better.
+
+## The trading screen
+
+It opens on a **simulated** forex market, because free live forex quotes with bid and ask are hard to get. The prices, the volume and the $100,000 paper equity are made up (`arbitrage/simulate.py`); the loop is planted, and the detector finds it like any other. Use the top left menu to switch to real Binance prices. With `python main.py serve`, the live view adds real price lines and volume.
 
 ## What real prices show
 
@@ -99,7 +104,7 @@ Only detection is timed, not reading input or downloading prices. C++ uses numbe
 
 | Request | Returns |
 |---|---|
-| `GET /` | trading screen, `?source=binance&fee=0.001`; live prices reload every 5 seconds, `&pause=1` stops that |
+| `GET /` | trading screen, starts with simulated forex; `?source=binance&fee=0.001` for live prices; live prices reload every 5 seconds, `&pause=1` stops that |
 | `GET /health` | status |
 | `GET /rates?source=sample` | quotes in use |
 | `GET /arbitrage?source=sample&fee=0.001&max_loops=5` | best loops found |

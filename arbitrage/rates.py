@@ -4,6 +4,9 @@ import json
 import os
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+
+from arbitrage.simulate import make_forex
 
 DATA_FOLDER = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data")
 
@@ -13,13 +16,16 @@ BINANCE_URL = "https://data-api.binance.vision/api/v3/ticker/bookTicker"
 DAY_URL = "https://data-api.binance.vision/api/v3/ticker/24hr?type=MINI"
 DAY_CACHE_SECONDS = 60
 day_cache = {"time": 0, "prices": {}}
-price_memory = {}
+
+HISTORY_URL = "https://data-api.binance.vision/api/v3/klines?interval=30m&limit=60&symbol="
+HISTORY_CACHE_SECONDS = 600
+history_cache = {}
 
 # Binance returns "ETHBTC", not "ETH" and "BTC", so we need known names to split it.
 ASSETS = ["BTC", "ETH", "BNB", "SOL", "XRP", "ADA", "DOGE", "LTC", "TRX", "LINK",
           "USDT", "USDC", "FDUSD", "EUR", "TRY", "BRL", "JPY"]
 
-SOURCES = ["sample", "snapshot", "binance"]
+SOURCES = ["sample", "forex", "snapshot", "binance"]
 
 
 class RatesUnavailable(Exception):
@@ -81,13 +87,30 @@ def add_day_prices(quotes):
     return quotes
 
 
-def remember_prices(quotes):
-    """Keep the last 60 live prices of each pair, to draw the small lines."""
-    for quote in quotes:
-        prices = price_memory.setdefault(quote["base"] + quote["quote"], [])
-        prices.append((quote["bid"] + quote["ask"]) / 2)
-        del prices[:-60]
-        quote["history"] = list(prices)
+def fetch_history(symbol):
+    """Closing price and traded value of the last 60 half hours, oldest first."""
+    with urllib.request.urlopen(HISTORY_URL + symbol, timeout=10) as response:
+        rows = json.load(response)
+    return {"close": [float(row[4]) for row in rows], "volume": [float(row[7]) for row in rows]}
+
+
+def add_history(quotes):
+    """Add history to live quotes. One request per pair, so kept for ten minutes."""
+    def load(quote):
+        symbol = quote["base"] + quote["quote"]
+        saved = history_cache.get(symbol)
+        if saved is None or time.time() - saved["time"] > HISTORY_CACHE_SECONDS:
+            try:
+                saved = {"time": time.time(), "history": fetch_history(symbol)}
+            except (OSError, ValueError, KeyError, TypeError, IndexError):
+                return   # the screen shows the day range for this pair instead
+            history_cache[symbol] = saved
+        now = (quote["bid"] + quote["ask"]) / 2
+        quote["history"] = {"close": saved["history"]["close"] + [now],
+                            "volume": saved["history"]["volume"]}
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(load, quotes))
     return quotes
 
 
@@ -96,4 +119,6 @@ def get_quotes(source):
         raise ValueError(f"source must be one of: {', '.join(SOURCES)}")
     if source == "binance":
         return fetch_binance()
+    if source == "forex":
+        return make_forex()
     return load_file(source)

@@ -1,3 +1,4 @@
+import io
 import json
 import threading
 import unittest
@@ -5,6 +6,7 @@ import urllib.error
 import urllib.request
 from unittest.mock import patch
 
+from arbitrage import rates
 from arbitrage.api import make_server
 from arbitrage.rates import RatesUnavailable
 
@@ -56,6 +58,23 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(status(path), 400)
         with patch("arbitrage.api.get_quotes", side_effect=RatesUnavailable("down")):
             self.assertEqual(status("/?source=binance"), 502)
+
+    def test_live_history_is_added_and_kept(self):
+        rows = [[0, "1", "1", "1", str(price), "0", 0, "500", 0, "0", "0", "0"] for price in (1, 2, 3)]
+        quotes = [{"base": "ETH", "quote": "BTC", "bid": 4, "ask": 4}]
+        self.addCleanup(rates.history_cache.clear)
+        with patch("arbitrage.rates.urllib.request.urlopen",
+                   side_effect=lambda *a, **k: io.BytesIO(json.dumps(rows).encode())) as web:
+            rates.add_history(quotes)
+            rates.add_history(quotes)
+        self.assertEqual(web.call_count, 1)
+        self.assertEqual(quotes[0]["history"], {"close": [1, 2, 3, 4], "volume": [500, 500, 500]})
+
+    def test_history_failure_is_not_fatal(self):
+        quotes = [{"base": "ETH", "quote": "BTC", "bid": 4, "ask": 4}]
+        with patch("arbitrage.rates.urllib.request.urlopen", side_effect=OSError("down")):
+            rates.add_history(quotes)
+        self.assertNotIn("history", quotes[0])
 
     def test_post(self):
         quotes = [{"base": a, "quote": b, "bid": 2, "ask": 2} for a, b in ("AB", "BC", "CA")]

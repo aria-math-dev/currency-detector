@@ -30,7 +30,7 @@ jobs:
           python3 main.py serve &
           sleep 2
           curl --fail --silent --show-error -o screen.html "http://127.0.0.1:8000/?source=binance"
-          grep -q "24 hour change" screen.html
+          grep -q "LIVE RATE FEED" screen.html
       - name: Log live prices for five minutes
         run: |
           set -o pipefail

@@ -1,6 +1,6 @@
 """REST API built on Python's own http.server.
 
-GET  /             trading screen, ?source=sample&fee=0.001
+GET  /             trading screen, ?source=forex&fee=0.0002
 GET  /health
 GET  /rates?source=sample
 GET  /arbitrage?source=sample&fee=0.001&max_loops=5
@@ -15,8 +15,7 @@ from urllib.parse import parse_qs, urlparse
 from arbitrage.detector import find_arbitrage
 from arbitrage.graph import build_edges
 from arbitrage.page import error_page, live_page
-from arbitrage.rates import (SOURCES, RatesUnavailable, add_day_prices, get_quotes,
-                             remember_prices)
+from arbitrage.rates import RatesUnavailable, add_day_prices, add_history, get_quotes
 
 DEFAULT_FEE = 0.001          # 0.1% per trade
 MAX_BODY_BYTES = 200_000
@@ -41,7 +40,7 @@ class Handler(BaseHTTPRequestHandler):
         source = query.get("source", "sample")
 
         if url.path == "/":
-            self.answer_page(source, query.get("fee", "0"), "pause" in query)
+            self.answer_page(query.get("source", "forex"), query.get("fee", "0"), "pause" in query)
         elif url.path == "/health":
             self.answer(lambda: {"status": "ok"})
         elif url.path == "/rates":
@@ -74,8 +73,8 @@ class Handler(BaseHTTPRequestHandler):
             fee = float(fee_text)
             quotes = get_quotes(source)
             if source == "binance":
-                remember_prices(add_day_prices(quotes))
-            page = live_page(SOURCES, source, quotes, fee, paused)
+                add_history(add_day_prices(quotes))
+            page = live_page(source, quotes, fee, paused)
             self.send(200, "text/html; charset=utf-8", page)
         except ValueError as error:
             self.send(400, "text/html; charset=utf-8", error_page(error))
