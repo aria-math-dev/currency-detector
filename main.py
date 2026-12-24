@@ -1,4 +1,4 @@
-"""python main.py scan [--source sample|snapshot|binance] [--fee 0.001]
+"""python main.py scan [--source sample|snapshot|binance] [--fee 0.001] [--depth]
 python main.py serve [--host 127.0.0.1] [--port 8000]
 python main.py log [--days 7] [--every 60] [--fee 0.001] [--file logs/prices.csv]
 python main.py report [--file logs/prices.csv]"""
@@ -7,6 +7,7 @@ import argparse
 import sys
 
 from arbitrage.api import DEFAULT_FEE, make_server, scan
+from arbitrage.depth import best_amount, fetch_trades
 from arbitrage.logger import log_prices, summarise
 from arbitrage.rates import SOURCES, RatesUnavailable, get_quotes
 
@@ -17,6 +18,8 @@ def main():
     scan_command = commands.add_parser("scan", help="scan once and print loops")
     scan_command.add_argument("--source", choices=SOURCES, default="sample")
     scan_command.add_argument("--fee", type=float, default=DEFAULT_FEE)
+    scan_command.add_argument("--depth", action="store_true",
+                              help="use several price levels (Binance only)")
     serve_command = commands.add_parser("serve", help="start the REST API")
     serve_command.add_argument("--host", default="127.0.0.1")
     serve_command.add_argument("--port", type=int, default=8000)
@@ -59,12 +62,25 @@ def main():
         print(f"{result['scans']} scans, {result['failed']} failed, fee {fees} per trade")
         print(f"Loop before fees: {result['gross_share']:.2f}% of scans")
         print(f"Loop after fees:  {result['net_share']:.2f}% of scans")
+        if result["rechecked"]:
+            print(f"Still profitable 1 second later, before fees: "
+                  f"{result['survived']} of {result['rechecked']}")
+        if result["net_rechecked"]:
+            print(f"Still profitable 1 second later, after fees: "
+                  f"{result['net_survived']} of {result['net_rechecked']}")
+        print(f"Highest fee any loop could survive: {result['highest_break_even']:.4f}% per trade")
         if result["largest_net"] is not None:
             print(f"Largest found after fees: {result['largest_net']:+.4f}%")
         return
 
+    if options.depth and options.source != "binance":
+        sys.exit("Error: --depth needs --source binance")
     try:
-        result = scan(get_quotes(options.source), options.fee)
+        quotes = get_quotes(options.source)
+        result = scan(quotes, options.fee)
+        for loop in result["loops"]:
+            if options.depth:
+                loop["depth"] = best_amount(fetch_trades(loop["path"], quotes), options.fee)
     except (ValueError, RatesUnavailable) as error:
         sys.exit(f"Error: {error}")
 
@@ -79,6 +95,10 @@ def main():
             print(f"          at most {loop['max_start']:.6g} {loop['currency']} in, "
                   f"{loop['max_profit']:.6g} {loop['currency']} profit "
                   f"(limited by {loop['limited_by']})")
+        if "depth" in loop:
+            amount, profit = loop["depth"]
+            print(f"          using deeper prices: {amount:.6g} {loop['currency']} in, "
+                  f"{profit:.6g} {loop['currency']} profit")
 
 
 if __name__ == "__main__":

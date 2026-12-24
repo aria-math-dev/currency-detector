@@ -2,7 +2,8 @@ import itertools
 import random
 import unittest
 
-from arbitrage.detector import find_arbitrage
+from arbitrage.detector import (all_profitable_loops, break_even_fee, find_arbitrage,
+                                reprice)
 from arbitrage.graph import build_edges
 from arbitrage.rates import load_file, parse_binance
 
@@ -11,12 +12,12 @@ def q(base, quote, bid, ask):
     return {"base": base, "quote": quote, "bid": bid, "ask": ask}
 
 
-def best_by_brute_force(edges):
+def best_by_brute_force(edges, max_trades=99):
     """Try every simple loop and return the best final amount."""
     rates = {(edge.source, edge.target): edge.rate for edge in edges}
     nodes = sorted({edge.source for edge in edges})
     best = 0
-    for size in range(2, len(nodes) + 1):
+    for size in range(2, min(len(nodes), max_trades) + 1):
         for path in itertools.permutations(nodes, size):
             amount = 1
             for i in range(size):
@@ -28,13 +29,9 @@ def best_by_brute_force(edges):
 class DetectorTests(unittest.TestCase):
     def test_planted_loop(self):
         loops = find_arbitrage(build_edges(load_file("sample")))
-        self.assertEqual(len(loops), 1)
-        # The planted mispricing is EUR -> GBP -> USD. The way back to EUR may be
-        # direct or through JPY: Bellman-Ford promises a loop, not the best loop.
-        trades = [(step["from"], step["to"]) for step in loops[0]["steps"]]
-        self.assertIn(("EUR", "GBP"), trades)
-        self.assertIn(("GBP", "USD"), trades)
-        self.assertGreater(loops[0]["profit_percent"], 1)
+        self.assertEqual(loops[0]["path"], ["EUR", "GBP", "USD", "EUR"])
+        expected = (0.8699 * 1.2799 / 1.1001 - 1) * 100
+        self.assertAlmostEqual(loops[0]["profit_percent"], expected)
 
     def test_fees_remove_the_loop(self):
         self.assertEqual(find_arbitrage(build_edges(load_file("sample"), 0.005)), [])
@@ -100,6 +97,32 @@ class DetectorTests(unittest.TestCase):
     def test_empty(self):
         self.assertEqual(find_arbitrage([]), [])
 
+    def test_loop_longer_than_the_search_limit_is_still_reported(self):
+        quotes = [q("A", "B", 2, 2), q("B", "C", 2, 2), q("C", "D", 2, 2),
+                  q("D", "E", 2, 2), q("E", "A", 2, 2)]
+        edges = build_edges(quotes)
+        self.assertEqual(all_profitable_loops(edges), [])
+        self.assertAlmostEqual(find_arbitrage(edges)[0]["profit_percent"], 3100)
+
+    def test_best_of_two_quotes_for_the_same_pair(self):
+        quotes = [q("A", "B", 1.00, 1.01), q("A", "B", 1.03, 1.04)]
+        loop = find_arbitrage(build_edges(quotes))[0]
+        self.assertAlmostEqual(loop["profit_percent"], (1.03 / 1.01 - 1) * 100)
+
+    def test_break_even_fee(self):
+        for name in ("sample", "snapshot"):
+            quotes = load_file(name)
+            fee = break_even_fee(build_edges(quotes))
+            self.assertGreater(fee, 0)
+            self.assertNotEqual(find_arbitrage(build_edges(quotes, fee * 0.99)), [])
+            self.assertEqual(find_arbitrage(build_edges(quotes, fee * 1.01)), [])
+        self.assertEqual(break_even_fee(build_edges([q("A", "B", 1, 2)])), 0)
+
+    def test_reprice(self):
+        edges = build_edges([q("A", "B", 2, 2), q("B", "C", 2, 2), q("C", "A", 0.2, 0.2)])
+        self.assertAlmostEqual(reprice(["A", "B", "C", "A"], edges), -20)
+        self.assertIsNone(reprice(["A", "X", "A"], edges))
+
     def test_matches_brute_force(self):
         random.seed(7)
         seen = {True: 0, False: 0}
@@ -116,6 +139,9 @@ class DetectorTests(unittest.TestCase):
             loops = find_arbitrage(edges)
             self.assertEqual(len(loops) > 0, exists)
             seen[exists] += 1
+            best = best_by_brute_force(edges, max_trades=4)
+            if best > 1:
+                self.assertAlmostEqual(loops[0]["profit_percent"], (best - 1) * 100)
             for loop in loops:
                 self.assertGreater(loop["profit_percent"], 0)
                 self.assertEqual(loop["path"][0], loop["path"][-1])

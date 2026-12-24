@@ -13,35 +13,86 @@ function buildEdges(quotes, fee) {
 }
 
 function findNegativeCycle(edges) {
-  const distance = {}, edgeInto = {};
-  for (const e of edges) { distance[e.source] = 0; distance[e.target] = 0; }
-  const nodeCount = Object.keys(distance).length;
-
-  let lastChanged = null;
-  for (let pass = 0; pass < nodeCount; pass++) {
-    lastChanged = null;
+  const distance = new Map(), edgeInto = new Map();
+  for (const e of edges) for (const node of [e.source, e.target]) {
+    distance.set(node, 0);
+    edgeInto.set(node, null);
+  }
+  for (let pass = 0; pass < distance.size; pass++) {
+    let changed = false;
     for (const e of edges) {
-      const candidate = distance[e.source] + e.weight;
-      if (candidate < distance[e.target] - 1e-12) {
-        distance[e.target] = candidate;
-        edgeInto[e.target] = e;
-        lastChanged = e.target;
+      const candidate = distance.get(e.source) + e.weight;
+      if (candidate < distance.get(e.target) - 1e-12) {
+        distance.set(e.target, candidate);
+        edgeInto.set(e.target, e);
+        changed = true;
       }
     }
-    if (lastChanged === null) return null;
+    if (!changed) return null;
+    const cycle = traceCycle(edgeInto);
+    if (cycle) return cycle;
   }
-  if (lastChanged === null) return null;
+  return null;
+}
 
-  let node = lastChanged;
-  for (let step = 0; step < nodeCount; step++) node = edgeInto[node].source;
+function traceCycle(edgeInto) {
+  const seenOnWalk = new Map();
+  for (const start of edgeInto.keys()) {
+    let node = start;
+    while (!seenOnWalk.has(node) && edgeInto.get(node)) {
+      seenOnWalk.set(node, start);
+      node = edgeInto.get(node).source;
+    }
+    if (seenOnWalk.get(node) !== start) continue;
+    const cycle = [];
+    let current = node;
+    do {
+      cycle.push(edgeInto.get(current));
+      current = edgeInto.get(current).source;
+    } while (current !== node);
+    return cycle.reverse();
+  }
+  return null;
+}
 
-  const cycle = [];
-  let current = node;
-  do {
-    cycle.push(edgeInto[current]);
-    current = edgeInto[current].source;
-  } while (current !== node);
-  return cycle.reverse();
+// Every profitable loop of up to 4 trades.
+function allProfitableLoops(edges, maxTrades = 4) {
+  const bestEdge = new Map(), order = new Map(), leaving = new Map(), loops = [];
+  for (const e of edges) {
+    for (const node of [e.source, e.target])
+      if (!order.has(node)) { order.set(node, order.size); leaving.set(node, []); }
+    const trade = e.source + ">" + e.target;
+    if (!bestEdge.has(trade) || e.rate > bestEdge.get(trade).rate) bestEdge.set(trade, e);
+  }
+  for (const e of bestEdge.values()) leaving.get(e.source).push(e);
+
+  function extend(start, node, amount, path) {
+    for (const e of leaving.get(node)) {
+      if (e.target === start) {
+        if (amount * e.rate > 1 + 1e-12) loops.push([...path, e]);
+      } else if (path.length + 1 < maxTrades && order.get(e.target) > order.get(start)
+                 && path.every(used => used.target !== e.target)) {
+        extend(start, e.target, amount * e.rate, [...path, e]);
+      }
+    }
+  }
+  for (const node of order.keys()) extend(node, node, 1, []);
+  return loops;
+}
+
+function findBestLoop(edges) {
+  const cycle = findNegativeCycle(edges);
+  if (!cycle) return null;
+  const loops = allProfitableLoops(edges).map(describeLoop);
+  if (!loops.length) return describeLoop(cycle);
+  return loops.reduce((best, loop) => loop.gain > best.gain ? loop : best);
+}
+
+// Highest fee per trade at which some loop still breaks even.
+function breakEvenFee(edgesWithoutFee) {
+  if (!findNegativeCycle(edgesWithoutFee)) return 0;
+  return Math.max(0, ...allProfitableLoops(edgesWithoutFee)
+    .map(cycle => 1 - (1 + describeLoop(cycle).gain) ** (-1 / cycle.length)));
 }
 
 function describeLoop(cycle) {
@@ -58,4 +109,5 @@ function describeLoop(cycle) {
            maxStart: sizesKnown ? maxStart : null };
 }
 
-if (typeof module !== "undefined") module.exports = { buildEdges, findNegativeCycle, describeLoop };
+if (typeof module !== "undefined")
+  module.exports = { buildEdges, findNegativeCycle, findBestLoop, breakEvenFee };

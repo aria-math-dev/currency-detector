@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import unittest
 
-from arbitrage.detector import describe_loop, find_negative_cycle
+from arbitrage.detector import break_even_fee, find_arbitrage, find_negative_cycle
 from arbitrage.graph import build_edges
 from arbitrage.rates import load_file
 
@@ -15,10 +15,11 @@ SCRIPT = """
 const d = require("./detector.js"), markets = require("./markets.js");
 const input = JSON.parse(require("fs").readFileSync(0, "utf8"));
 const loops = input.map(([quotes, fee]) => {
-  const cycle = d.findNegativeCycle(d.buildEdges(quotes, fee));
+  const edges = d.buildEdges(quotes, fee), cycle = d.findNegativeCycle(edges);
   if (!cycle) return null;
-  const loop = d.describeLoop(cycle);
-  return { path: cycle.map(e => e.source), gain: loop.gain, maxStart: loop.maxStart };
+  const loop = d.findBestLoop(edges);
+  return { first: cycle.map(e => e.source), path: loop.cycle.map(e => e.source),
+           gain: loop.gain, maxStart: loop.maxStart, breakEven: d.breakEvenFee(edges) };
 });
 console.log(JSON.stringify({ markets, loops }));
 """
@@ -46,11 +47,14 @@ class PageTests(unittest.TestCase):
         for name in ("sample", "snapshot"):
             self.assertEqual(result["markets"][name], load_file(name))
         for (quotes, fee), actual in zip(cases, result["loops"], strict=True):
-            cycle = find_negative_cycle(build_edges(quotes, fee))
+            edges = build_edges(quotes, fee)
+            cycle = find_negative_cycle(edges)
             if cycle is None:
                 self.assertIsNone(actual)
                 continue
-            expected = describe_loop(cycle)
+            self.assertEqual(actual["first"], [edge.source for edge in cycle])
+            self.assertAlmostEqual(actual["breakEven"], break_even_fee(edges))
+            expected = find_arbitrage(edges)[0]
             self.assertEqual(actual["path"], expected["path"][:-1])
             self.assertAlmostEqual(actual["gain"] * 100, expected["profit_percent"])
             self.assertAlmostEqual(actual["maxStart"], expected["max_start"])

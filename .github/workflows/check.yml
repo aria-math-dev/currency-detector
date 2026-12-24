@@ -1,0 +1,37 @@
+name: Check
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest
+
+  # Uses real Binance prices, so it can fail when Binance is unreachable.
+  live-prices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scan live prices once, with order book depth
+        run: |
+          set -o pipefail
+          python3 main.py scan --source binance --fee 0 --depth | tee scan.txt
+          echo "::notice title=Live scan::$(tr '\n' ';' < scan.txt)"
+      - name: Log live prices for five minutes
+        run: |
+          set -o pipefail
+          python3 main.py log --days 0.0035 --every 5
+          python3 main.py report | tee report.txt
+          echo "::notice title=Five minute log::$(tr '\n' ';' < report.txt)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: live-log
+          path: logs/prices.csv

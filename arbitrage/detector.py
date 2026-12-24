@@ -1,7 +1,14 @@
-"""Bellman-Ford negative cycle detection."""
+"""Finds profitable loops.
+
+1. Bellman-Ford answers "is there any profitable loop?" quickly.
+2. Only if the answer is yes, a full search finds the most profitable one.
+"""
 
 # Ignore improvements this small: they are float rounding, not profit.
 EPSILON = 1e-12
+
+# Every extra trade adds a fee and more risk, so longer loops are not searched.
+MAX_TRADES = 4
 
 
 def find_negative_cycle(edges):
@@ -10,48 +17,93 @@ def find_negative_cycle(edges):
     Every distance starts at 0. That is the same as adding an extra node with a
     free edge to every currency, so loops are found in disconnected parts too.
     """
-    nodes = set()
+    distance = {}
+    edge_into = {}   # last edge that improved a node
     for edge in edges:
-        nodes.add(edge.source)
-        nodes.add(edge.target)
-
-    distance = {node: 0.0 for node in nodes}
-    edge_into = {node: None for node in nodes}   # last edge that improved a node
+        for node in (edge.source, edge.target):
+            distance[node] = 0.0
+            edge_into[node] = None
 
     # Without a negative cycle, a shortest path has at most V-1 edges, so
-    # pass number V changes nothing. If it does change something, a cycle exists.
-    last_changed = None
-    for _ in range(len(nodes)):
-        last_changed = None
+    # pass number V would change nothing.
+    for _ in range(len(distance)):
+        changed = False
         for edge in edges:
             candidate = distance[edge.source] + edge.weight
             if candidate < distance[edge.target] - EPSILON:
                 distance[edge.target] = candidate
                 edge_into[edge.target] = edge
-                last_changed = edge.target
-        if last_changed is None:
+                changed = True
+        if not changed:
             return None
+        # Stop as soon as a cycle appears instead of always running V passes.
+        cycle = trace_cycle(edge_into)
+        if cycle is not None:
+            return cycle
+    return None
 
-    if last_changed is None:
-        return None
 
-    # last_changed may only be reachable FROM the cycle. Walking back V steps
-    # guarantees we are standing on the cycle itself.
-    node = last_changed
-    for _ in range(len(nodes)):
-        node = edge_into[node].source
+def trace_cycle(edge_into):
+    """Follow the edge_into links backwards and return a cycle if there is one.
 
-    # Collect edges backwards until we return to the same node.
-    cycle = []
-    current = node
-    while True:
-        edge = edge_into[current]
-        cycle.append(edge)
-        current = edge.source
-        if current == node:
-            break
-    cycle.reverse()
-    return cycle
+    Normally the links lead back to a node that was never improved. If they
+    lead back to a node seen on the same walk, that walk contains a cycle, and
+    a cycle of improvements is always a negative cycle.
+    """
+    seen_on_walk = {}
+    for start in edge_into:
+        node = start
+        while node not in seen_on_walk and edge_into[node] is not None:
+            seen_on_walk[node] = start
+            node = edge_into[node].source
+        if seen_on_walk.get(node) != start:
+            continue   # reached the end, or a node checked on an earlier walk
+
+        cycle = []
+        current = node
+        while True:
+            edge = edge_into[current]
+            cycle.append(edge)
+            current = edge.source
+            if current == node:
+                break
+        cycle.reverse()
+        return cycle
+    return None
+
+
+def all_profitable_loops(edges, max_trades=MAX_TRADES):
+    """Try every loop of up to max_trades trades and keep the profitable ones."""
+    # With several edges for the same trade, only the best rate matters.
+    best_edge = {}
+    order = {}
+    for edge in edges:
+        order.setdefault(edge.source, len(order))
+        order.setdefault(edge.target, len(order))
+        trade = (edge.source, edge.target)
+        if trade not in best_edge or edge.rate > best_edge[trade].rate:
+            best_edge[trade] = edge
+    leaving = {node: [] for node in order}
+    for edge in best_edge.values():
+        leaving[edge.source].append(edge)
+
+    loops = []
+
+    def extend(start, node, amount, path):
+        for edge in leaving[node]:
+            new_amount = amount * edge.rate
+            if edge.target == start:
+                if new_amount > 1 + EPSILON:
+                    loops.append(path + [edge])
+            # Only visit nodes listed after start, so each loop is found once
+            # and not again from each of its other currencies.
+            elif len(path) + 1 < max_trades and order[edge.target] > order[start]:
+                if all(used.target != edge.target for used in path):
+                    extend(start, edge.target, new_amount, path + [edge])
+
+    for node in order:
+        extend(node, node, 1.0, [])
+    return loops
 
 
 def describe_loop(cycle):
@@ -88,19 +140,42 @@ def describe_loop(cycle):
 
 
 def find_arbitrage(edges, max_loops=5):
-    """Return up to max_loops loops that share no edge, most profitable first.
-
-    Bellman-Ford returns SOME negative cycle, not the best one. After each find
-    we remove its edges and search again.
-    """
-    remaining = list(edges)
-    loops = []
-    while len(loops) < max_loops:
-        cycle = find_negative_cycle(remaining)
-        if cycle is None:
-            break
-        loops.append(describe_loop(cycle))
-        used = set(cycle)
-        remaining = [edge for edge in remaining if edge not in used]
+    """Return the max_loops most profitable loops, best first."""
+    cycle = find_negative_cycle(edges)
+    if cycle is None:
+        return []
+    cycles = all_profitable_loops(edges)
+    if not cycles:
+        cycles = [cycle]   # the only profitable loops are longer than MAX_TRADES
+    loops = [describe_loop(cycle) for cycle in cycles]
     loops.sort(key=lambda loop: loop["profit_percent"], reverse=True)
-    return loops
+    return loops[:max_loops]
+
+
+def break_even_fee(edges_without_fee):
+    """Highest fee per trade (a fraction) at which some loop still breaks even.
+
+    A loop of n trades that multiplies money by g survives while
+    g * (1 - fee)^n >= 1. Returns 0 when there is no loop even without fees.
+    """
+    if find_negative_cycle(edges_without_fee) is None:
+        return 0.0
+    best = 0.0
+    for cycle in all_profitable_loops(edges_without_fee):
+        gain = 1 + describe_loop(cycle)["profit_percent"] / 100
+        best = max(best, 1 - gain ** (-1 / len(cycle)))
+    return best
+
+
+def reprice(path, edges):
+    """Profit percent of a known path at new prices, or None if a pair is gone."""
+    best_rate = {}
+    for edge in edges:
+        trade = (edge.source, edge.target)
+        best_rate[trade] = max(edge.rate, best_rate.get(trade, 0))
+    amount = 1.0
+    for i in range(len(path) - 1):
+        if (path[i], path[i + 1]) not in best_rate:
+            return None
+        amount *= best_rate[(path[i], path[i + 1])]
+    return (amount - 1) * 100
