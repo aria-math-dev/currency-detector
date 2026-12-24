@@ -47,10 +47,10 @@ class PageTests(unittest.TestCase):
 
     def test_paying_loop_is_green_and_losing_loop_is_red(self):
         quotes = load_file("snapshot")
-        self.assertIn("Loops that pay", view(quotes, 0))
+        self.assertIn("<h2>Loops that pay", view(quotes, 0))
         losing = view(quotes, 0.001)
         self.assertIn("Closest Loop", losing)
-        self.assertNotIn("Loops that pay", losing)
+        self.assertNotIn("<h2>Loops that pay", losing)
         self.assertIn("--tone:var(--down)", losing)
 
     def test_no_loop_at_all(self):
