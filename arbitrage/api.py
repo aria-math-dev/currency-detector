@@ -4,6 +4,7 @@ GET  /health
 GET  /rates?source=sample
 GET  /arbitrage?source=sample&fee=0.001&max_loops=5
 POST /arbitrage    {"quotes": [{"base","quote","bid","ask"}], "fee": 0.001}
+                   optional per quote: "bid_size", "ask_size" (in base currency)
 """
 
 import json

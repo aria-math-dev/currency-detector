@@ -1,11 +1,11 @@
 {
-  "note": "Real Binance best bid/ask, fetched 2026-12-24.",
+  "note": "Real Binance best bid/ask with sizes, fetched 2026-12-24.",
   "quotes": [
-    {"base": "ETH", "quote": "BTC", "bid": 0.03184, "ask": 0.03185},
-    {"base": "BTC", "quote": "USDT", "bid": 48946.04, "ask": 48946.05},
-    {"base": "ETH", "quote": "USDT", "bid": 1558.63, "ask": 1558.64},
-    {"base": "BTC", "quote": "EUR", "bid": 45669.13, "ask": 45669.14},
-    {"base": "ETH", "quote": "EUR", "bid": 1454.24, "ask": 1454.26},
-    {"base": "EUR", "quote": "USDT", "bid": 1.0717, "ask": 1.0718}
+    {"base": "ETH", "quote": "BTC", "bid": 0.03183, "bid_size": 28.183, "ask": 0.03184, "ask_size": 34.53},
+    {"base": "BTC", "quote": "USDT", "bid": 48914.31, "bid_size": 12.85006, "ask": 48914.32, "ask_size": 0.00807},
+    {"base": "ETH", "quote": "USDT", "bid": 1557.0, "bid_size": 153.6444, "ask": 1557.01, "ask_size": 0.0033},
+    {"base": "BTC", "quote": "EUR", "bid": 45644.68, "bid_size": 0.0041, "ask": 45644.69, "ask_size": 0.00094},
+    {"base": "ETH", "quote": "EUR", "bid": 1453.13, "bid_size": 0.011, "ask": 1453.14, "ask_size": 0.011},
+    {"base": "EUR", "quote": "USDT", "bid": 1.0716, "bid_size": 46553.6, "ask": 1.0717, "ask_size": 15979.6}
   ]
 }

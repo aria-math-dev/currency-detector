@@ -55,14 +55,36 @@ def find_negative_cycle(edges):
 
 
 def describe_loop(cycle):
-    """Multiply the real rates (not the logs) and report the result."""
+    """Multiply the real rates (not the logs) and report the result.
+
+    amount is what 1 starting unit has become before each trade. A trade that
+    accepts at most C therefore allows a start of at most C / amount, and the
+    smallest of those limits decides how much the whole loop can carry.
+    """
     amount = 1.0
     steps = []
+    max_start = None
+    limited_by = None
+    sizes_known = True
     for edge in cycle:
+        if edge.capacity is None:
+            sizes_known = False
+        else:
+            limit = edge.capacity / amount
+            if max_start is None or limit < max_start:
+                max_start = limit
+                limited_by = f"{edge.source} -> {edge.target}"
         amount *= edge.rate
         steps.append({"from": edge.source, "to": edge.target, "rate": edge.rate})
     path = [cycle[0].source] + [edge.target for edge in cycle]
-    return {"path": path, "profit_percent": (amount - 1) * 100, "steps": steps}
+    loop = {"path": path, "profit_percent": (amount - 1) * 100, "currency": path[0],
+            "max_start": None, "max_profit": None, "limited_by": None, "steps": steps}
+    # One unknown size makes the real limit unknown, so report nothing.
+    if sizes_known:
+        loop["max_start"] = max_start
+        loop["max_profit"] = max_start * (amount - 1)
+        loop["limited_by"] = limited_by
+    return loop
 
 
 def find_arbitrage(edges, max_loops=5):

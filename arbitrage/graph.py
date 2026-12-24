@@ -7,16 +7,20 @@ Currencies are nodes. Every quote gives two edges, one per trade direction:
 
 Using bid and ask (not one mid price) matters: with a mid price the spread
 disappears and the detector reports profit nobody could collect.
+
+Quotes may include bid_size and ask_size: how much of the BASE currency is
+available at that price. Each edge stores its limit in its own source currency.
 """
 
 import math
 
 
 class Edge:
-    def __init__(self, source, target, rate):
+    def __init__(self, source, target, rate, capacity=None):
         self.source = source
         self.target = target
         self.rate = rate                # units of target received per 1 source
+        self.capacity = capacity        # most source we can trade, None = unknown
         self.weight = -math.log(rate)   # product > 1  <=>  sum of weights < 0
 
 
@@ -28,6 +32,13 @@ def read_price(quote, field):
     if not math.isfinite(value) or value <= 0:
         raise ValueError(f"{field} must be a positive, finite number")
     return float(value)
+
+
+def read_size(quote, field):
+    """Sizes are optional. A missing size means the limit is unknown."""
+    if quote.get(field) is None:
+        return None
+    return read_price(quote, field)
 
 
 def read_currency(quote, field):
@@ -50,11 +61,18 @@ def build_edges(quotes, fee=0.0):
         other = read_currency(quote, "quote")
         bid = read_price(quote, "bid")
         ask = read_price(quote, "ask")
+        bid_size = read_size(quote, "bid_size")
+        ask_size = read_size(quote, "ask_size")
         if base == other:
             raise ValueError(f"{base} is quoted against itself")
         if ask < bid:
             raise ValueError(f"{base}/{other}: ask is lower than bid")
 
-        edges.append(Edge(base, other, bid * (1 - fee)))
-        edges.append(Edge(other, base, (1 / ask) * (1 - fee)))
+        # Buying ask_size of base costs ask_size * ask of the other currency.
+        buy_capacity = None
+        if ask_size is not None:
+            buy_capacity = ask_size * ask
+
+        edges.append(Edge(base, other, bid * (1 - fee), bid_size))
+        edges.append(Edge(other, base, (1 / ask) * (1 - fee), buy_capacity))
     return edges

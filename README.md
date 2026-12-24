@@ -25,14 +25,24 @@ python -m unittest                           # tests
 
 Time `O(V * E)` per search, memory `O(V + E)`. Dijkstra cannot do this: it assumes no negative weights.
 
+## Order size
+
+A percentage means little if only a tiny amount trades at that price. Quotes can carry `bid_size` and `ask_size` (in the base currency), and each loop then reports:
+
+- `max_start`: the most you can put in, in the loop's starting `currency`
+- `max_profit`: the profit on that amount
+- `limited_by`: the trade that sets the limit
+
+If a trade accepts at most `C`, and 1 starting unit has grown to `m` by then, you can start with at most `C / m`. The smallest such limit wins. If any size in the loop is missing, all three are `null`.
+
 ## What real prices show
 
 | Quotes | Fee per trade | Result |
 |---|---|---|
-| Real snapshot | 0% | +0.0014%, USDT -> BTC -> EUR -> ETH -> USDT |
+| Real snapshot | 0% | +0.0105%, EUR -> USDT -> ETH -> EUR, at most 4.79 EUR in, 0.0005 EUR profit |
 | Real snapshot | 0.1% | nothing |
 
-Four trades at 0.1% cost about 0.4%, roughly 290 times the gain.
+Three trades at 0.1% cost about 0.3%, roughly 28 times the gain.
 
 ## API
 
@@ -54,5 +64,6 @@ Bad input returns 400. An unreachable rate provider returns 502.
 
 - **Not the best loop.** Bellman-Ford finds *a* negative cycle. In `sample`, it returns a four-trade loop through JPY although the three-trade loop pays slightly more.
 - Loops reported together share no trade, so overlapping ones are left out.
-- Order size is ignored: the best price may only hold for a tiny amount.
+- Only the best price level is used. Larger amounts would trade at worse prices.
+- Exchange minimum order sizes are not checked.
 - Prices can move between trades. This is a detector, not a trading bot.

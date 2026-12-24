@@ -40,9 +40,12 @@ def parse_binance(tickers):
         base, quote = pairs[ticker["symbol"]]
         bid = float(ticker["bidPrice"])
         ask = float(ticker["askPrice"])
-        # An empty order book is reported as price 0.
-        if bid > 0 and ask > 0:
-            quotes.append({"base": base, "quote": quote, "bid": bid, "ask": ask})
+        bid_size = float(ticker["bidQty"])
+        ask_size = float(ticker["askQty"])
+        # An empty order book is reported as 0.
+        if min(bid, ask, bid_size, ask_size) > 0:
+            quotes.append({"base": base, "quote": quote, "bid": bid, "ask": ask,
+                           "bid_size": bid_size, "ask_size": ask_size})
     return quotes
 
 

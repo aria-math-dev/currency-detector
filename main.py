@@ -38,6 +38,12 @@ def main():
         print("No arbitrage after costs.")
     for loop in result["loops"]:
         print(f"{loop['profit_percent']:+.4f}%  {' -> '.join(loop['path'])}")
+        if loop["max_start"] is None:
+            print("          order sizes unknown")
+        else:
+            print(f"          at most {loop['max_start']:.6g} {loop['currency']} in, "
+                  f"{loop['max_profit']:.6g} {loop['currency']} profit "
+                  f"(limited by {loop['limited_by']})")
 
 
 if __name__ == "__main__":

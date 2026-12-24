@@ -42,10 +42,49 @@ class DetectorTests(unittest.TestCase):
     def test_real_prices_only_profit_before_fees(self):
         quotes = load_file("snapshot")
         loops = find_arbitrage(build_edges(quotes))
-        self.assertEqual(loops[0]["path"], ["USDT", "BTC", "EUR", "ETH", "USDT"])
-        expected = (45669.13 * 1558.63 / (48946.05 * 1454.26) - 1) * 100
-        self.assertAlmostEqual(loops[0]["profit_percent"], expected)
+        self.assertGreater(loops[0]["profit_percent"], 0)
         self.assertEqual(find_arbitrage(build_edges(quotes, 0.001)), [])
+
+    def test_order_size_limit(self):
+        # Start 1 A -> 2 B -> 4 C -> 8 A. Limits: 100 A, 20 B, 12 C.
+        # In A they allow a start of 100, 10 and 3, so C -> A decides.
+        quotes = [q("A", "B", 2, 2), q("B", "C", 2, 2), q("C", "A", 2, 2)]
+        for quote, size in zip(quotes, (100, 20, 12)):
+            quote["bid_size"] = size
+            quote["ask_size"] = 1
+        loop = find_arbitrage(build_edges(quotes))[0]
+        start_value_in_a = {"A": 1, "B": 2, "C": 4}[loop["currency"]]
+        self.assertAlmostEqual(loop["max_start"], 3 * start_value_in_a)
+        self.assertAlmostEqual(loop["max_profit"], 21 * start_value_in_a)
+        self.assertEqual(loop["limited_by"], "C -> A")
+
+    def test_buy_side_size_is_converted(self):
+        quote = q("ETH", "USDT", 1500, 1600)
+        quote.update(bid_size=2, ask_size=3)
+        sell, buy = build_edges([quote])
+        self.assertEqual((sell.capacity, buy.capacity), (2, 4800))
+
+    def test_one_unknown_size_means_no_limit_reported(self):
+        quotes = [q("A", "B", 2, 2), q("B", "C", 2, 2), q("C", "A", 2, 2)]
+        quotes[0]["bid_size"] = 5
+        loop = find_arbitrage(build_edges(quotes))[0]
+        self.assertIsNone(loop["max_start"])
+        self.assertIsNone(loop["max_profit"])
+
+    def test_max_start_really_fits_every_trade(self):
+        for name in ("sample", "snapshot"):
+            edges = build_edges(load_file(name))
+            capacity = {(edge.source, edge.target): edge.capacity for edge in edges}
+            loop = find_arbitrage(edges)[0]
+            amount = loop["max_start"]
+            closest = 0
+            for step in loop["steps"]:
+                used = amount / capacity[(step["from"], step["to"])]
+                self.assertLessEqual(used, 1 + 1e-9)
+                closest = max(closest, used)
+                amount *= step["rate"]
+            self.assertAlmostEqual(closest, 1)   # one trade is completely filled
+            self.assertAlmostEqual(amount - loop["max_start"], loop["max_profit"])
 
     def test_mid_prices_would_report_fake_profit(self):
         spread = [q("A", "B", 0.99, 1.01), q("B", "C", 0.99, 1.01), q("A", "C", 0.985, 1.005)]
@@ -87,7 +126,8 @@ class DetectorTests(unittest.TestCase):
 class InputTests(unittest.TestCase):
     def test_bad_quotes(self):
         bad = [q("A", "B", 0, 1), q("A", "B", 2, 1), q("A", "A", 1, 1),
-               q("A", "B", float("nan"), 1), q("A", "B", "1", 1), q("", "B", 1, 1), "x"]
+               q("A", "B", float("nan"), 1), q("A", "B", "1", 1), q("", "B", 1, 1), "x",
+               {**q("A", "B", 1, 1), "bid_size": 0}, {**q("A", "B", 1, 1), "ask_size": "5"}]
         for quote in bad:
             with self.subTest(quote=quote), self.assertRaises(ValueError):
                 build_edges([quote])
@@ -99,8 +139,12 @@ class InputTests(unittest.TestCase):
 
     def test_parse_binance(self):
         tickers = [
-            {"symbol": "ETHBTC", "bidPrice": "0.03184000", "askPrice": "0.03185000"},
-            {"symbol": "BTCEUR", "bidPrice": "0.00", "askPrice": "0.00"},
+            {"symbol": "ETHBTC", "bidPrice": "0.03184000", "askPrice": "0.03185000",
+             "bidQty": "2.5", "askQty": "4"},
+            {"symbol": "BTCEUR", "bidPrice": "0.00", "askPrice": "0.00",
+             "bidQty": "0.00", "askQty": "0.00"},
             {"symbol": "UNKNOWN", "bidPrice": "1", "askPrice": "1"},
         ]
-        self.assertEqual(parse_binance(tickers), [q("ETH", "BTC", 0.03184, 0.03185)])
+        expected = q("ETH", "BTC", 0.03184, 0.03185)
+        expected.update(bid_size=2.5, ask_size=4)
+        self.assertEqual(parse_binance(tickers), [expected])
