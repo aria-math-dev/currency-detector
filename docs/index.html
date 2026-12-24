@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Currency arbitrage detector</title>
+<meta name="claude:search" content="Interactive currency arbitrage detector. Currencies are drawn as a circle of nodes, and a profitable loop found by Bellman-Ford is drawn in pink. Move the fee slider to see the loop disappear. Shows each trade, the maximum amount, and a C++ versus Python benchmark.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@500&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#dff1f7,#06222e);--ink:light-dark(#06222e,#e6f5fa);--soft:light-dark(#3b5a67,#a3c3cf);--line:light-dark(#a9cbd7,#24505f);--hot:light-dark(#c4004f,#ff6aa5);--node:light-dark(#fff,#0d3342)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+section{padding:clamp(20px,3vw,40px) max(5vw,16px);max-width:1340px;margin:auto}
+h1,h2,.big{font-family:"Space Grotesk",system-ui,sans-serif;font-weight:500;line-height:1.08;margin:0}
+h1{font-size:18px}h2{font-size:28px;margin-bottom:12px}
+p{margin:0;max-width:62ch}a{color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+#tool{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:16px 40px;align-items:center}
+#tool h1{grid-column:1/-1}
+#graph{width:100%;display:block}
+.big{font-size:clamp(32px,4.4vw,52px);margin-bottom:12px}
+label{display:block;font-weight:600;margin-top:20px}
+select{font:inherit;width:100%;height:44px;padding:0 12px;margin-top:6px;border:1px solid var(--ink);border-radius:6px;background:var(--node);color:var(--ink)}
+input[type=range]{width:100%;height:44px;accent-color:var(--hot);margin:0}
+:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+#note{color:var(--soft);font-size:14px;margin-top:8px}
+@media(max-width:640px){#tool{grid-template-columns:minmax(0,1fr)}}
+.flow{stroke-dasharray:10 7;animation:f 1s linear infinite}@keyframes f{to{stroke-dashoffset:-17}}
+</style>
+<section id="tool">
+  <h1>Currency arbitrage detector</h1>
+  <svg id="graph" role="img" aria-label="Currencies as a circle of nodes with the detected loop highlighted"></svg>
+  <div>
+    <p class="big" id="finding" aria-live="polite"></p>
+    <p id="detail"></p>
+    <label for="market">Prices</label>
+    <select id="market">
+      <option value="snapshot">Real Binance prices, 24 Dec 2026</option>
+      <option value="sample">Made-up prices with a planted loop</option>
+    </select>
+    <label for="fee">Fee per trade: <span id="feeText"></span></label>
+    <input type="range" id="fee" min="0" max="0.5" step="0.001" value="0">
+    <p id="note"></p>
+  </div>
+</section>
+<style>
+#steps{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:16px 24px}
+#steps li{border-top:2px solid var(--ink);padding-top:10px}
+#steps b{display:block;font:500 22px/1.2 "Space Grotesk",system-ui,sans-serif;overflow-wrap:anywhere}
+#steps small{font-size:14px;color:var(--soft)}
+</style>
+<section>
+  <h2 id="stepsTitle"></h2>
+  <ol id="steps"></ol>
+</section>
+<style>
+.bar{display:grid;grid-template-columns:70px minmax(0,1fr);gap:12px;align-items:center;margin-top:10px}
+.bar div{display:flex;align-items:center;gap:10px;white-space:nowrap}
+.bar i{height:34px;background:var(--ink);min-width:2px}.bar .c{background:var(--hot)}
+#speed{margin-top:16px;color:var(--soft)}
+</style>
+<section>
+  <h2>The C++ version is about 120 times faster</h2>
+  <p>One search that finds a loop among 200 currencies and 39,800 edges.</p>
+  <div class="bar">Python<div><i style="width:75%"></i>710 ms</div></div>
+  <div class="bar">C++<div><i class="c" style="width:.62%"></i>5.9 ms</div></div>
+  <p id="speed">Measured on a 2.1 GHz Xeon cloud machine, g++ -O2. The speedup ranged from 79 to 121 times across 10, 50 and 200 currencies.</p>
+</section>
+<section>
+  <h2>How the loop is found</h2>
+  <p>Each edge gets the weight &minus;log(rate). Multiplying rates becomes adding weights, so a profitable loop is a loop whose weights sum to less than zero. Bellman-Ford finds one such loop, though not always the most profitable one.</p>
+  <p style="margin-top:12px">Prices move between trades, and larger orders fill at worse prices. This page only detects loops; it does not trade.</p>
+</section>
+<script src="markets.js"></script>
+<script src="detector.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const ASSETS = ["BTC","ETH","BNB","SOL","XRP","ADA","DOGE","LTC","TRX","LINK","USDT","USDC","FDUSD","EUR","TRY","BRL","JPY"];
+const LIVE_URL = "https://data-api.binance.vision/api/v3/ticker/bookTicker";
+const num = x => x.toLocaleString("en", { maximumSignificantDigits: 6 });
+let live = null;
+
+// Live prices need network access, which only the self-hosted page has.
+if (location.hostname.endsWith("github.io") || location.hostname === "localhost" || location.protocol === "file:")
+  $("market").add(new Option("Live Binance prices", "live"));
+
+async function loadLive() {
+  const pairs = {};
+  for (const a of ASSETS) for (const b of ASSETS) if (a !== b) pairs[a + b] = [a, b];
+  const reply = await fetch(LIVE_URL);
+  if (!reply.ok) throw new Error("status " + reply.status);
+  return (await reply.json()).filter(t => pairs[t.symbol]).map(t => ({
+    base: pairs[t.symbol][0], quote: pairs[t.symbol][1],
+    bid: +t.bidPrice, ask: +t.askPrice, bid_size: +t.bidQty, ask_size: +t.askQty
+  })).filter(q => q.bid > 0 && q.ask > 0 && q.bid_size > 0 && q.ask_size > 0);
+}
+
+function drawGraph(edges, cycle) {
+  const svg = $("graph"), w = svg.clientWidth, h = Math.min(w * .92, 560);
+  const names = [...new Set(edges.map(e => e.source))], r = names.length > 9 ? 21 : 29;
+  const at = {};
+  names.forEach((n, i) => {
+    const angle = 2 * Math.PI * i / names.length - Math.PI / 2;
+    at[n] = [w / 2 + (w / 2 - r - 6) * Math.cos(angle), h / 2 + (h / 2 - r - 6) * Math.sin(angle)];
+  });
+  const inLoop = new Set((cycle || []).map(e => e.source));
+  let out = `<defs><marker id="tip" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--hot)"/></marker></defs>`;
+  for (let i = 0; i < edges.length; i += 2) {
+    const [a, b] = [at[edges[i].source], at[edges[i].target]];
+    out += `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="var(--line)" stroke-width="1.5"/>`;
+  }
+  let labels = "";
+  (cycle || []).forEach((e, i) => {
+    const [a, b] = [at[e.source], at[e.target]], d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const u = [(b[0] - a[0]) / d, (b[1] - a[1]) / d], p = k => [a[0] + u[0] * k, a[1] + u[1] * k];
+    const s = p(r + 2), t = p(d - r - 4), m = p(d * .4);
+    out += `<line class="flow" x1="${s[0]}" y1="${s[1]}" x2="${t[0]}" y2="${t[1]}" stroke="var(--hot)" stroke-width="4" marker-end="url(#tip)"/>`;
+    labels += `<circle cx="${m[0]}" cy="${m[1]}" r="13" fill="var(--hot)"/><text x="${m[0]}" y="${m[1]}" fill="var(--bg)" font-size="14">${i + 1}</text>`;
+  });
+  for (const n of names) {
+    const [x, y] = at[n], on = inLoop.has(n);
+    out += `<circle cx="${x}" cy="${y}" r="${r}" fill="${on ? "var(--hot)" : "var(--node)"}" stroke="${on ? "var(--hot)" : "var(--ink)"}" stroke-width="1.5"/><text x="${x}" y="${y}" font-size="${r > 25 ? 15 : 11}" fill="${on ? "var(--bg)" : "var(--ink)"}">${n}</text>`;
+  }
+  svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  svg.style.height = h + "px";
+  svg.innerHTML = `<g font-weight="600" text-anchor="middle" dominant-baseline="central">${out}${labels}</g>`;
+}
+
+function show() {
+  const quotes = $("market").value === "live" ? live : MARKETS[$("market").value];
+  if (!quotes) return;
+  const fee = $("fee").value / 100;
+  $("feeText").textContent = (+$("fee").value).toFixed(3) + "%";
+  const edges = buildEdges(quotes, fee), cycle = findNegativeCycle(edges);
+  drawGraph(edges, cycle);
+  if (!cycle) {
+    $("finding").textContent = "No profitable loop";
+    $("detail").textContent = fee > 0 ? "After the spread and this fee, every loop loses money." : "The spread alone makes every loop lose money.";
+    $("stepsTitle").textContent = "";
+    $("steps").innerHTML = "";
+    return;
+  }
+  const loop = describeLoop(cycle), start = cycle[0].source;
+  $("finding").textContent = "+" + (loop.gain * 100).toFixed(4) + "%";
+  $("detail").textContent = `You can put in at most ${num(loop.maxStart)} ${start}, for a profit of ${num(loop.maxStart * loop.gain)} ${start}. The ${loop.limitedBy.source} to ${loop.limitedBy.target} trade sets that limit.`;
+  $("stepsTitle").textContent = `Following ${num(loop.maxStart)} ${start} around the loop`;
+  let amount = loop.maxStart;
+  $("steps").innerHTML = cycle.map((e, i) => {
+    amount *= e.rate;
+    return `<li><b>${num(amount)} ${e.target}</b><small>Trade ${i + 1}: ${e.source} to ${e.target} at ${num(e.rate)}</small></li>`;
+  }).join("");
+}
+
+async function changeMarket() {
+  $("note").textContent = "";
+  if ($("market").value === "live") {
+    $("note").textContent = "Loading live prices…";
+    try {
+      live = await loadLive();
+      $("note").textContent = `${live.length} pairs, loaded ${new Date().toLocaleTimeString()}`;
+    } catch (error) {
+      $("market").value = "snapshot";
+      $("note").textContent = "Could not load live prices, so the saved ones are shown.";
+    }
+  }
+  show();
+}
+
+$("market").addEventListener("change", changeMarket);
+$("fee").addEventListener("input", show);
+const watch = new ResizeObserver(show);
+watch.observe($("tool"));
+const hot = window.claude?.hot, begin = s => { if (s?.fee) { $("fee").value = s.fee; $("market").value = s.market; } show(); };
+hot?.snapshot?.(() => ({ fee: $("fee").value, market: $("market").value }));
+hot?.ready ? hot.ready(begin) : begin(hot?.data);
+}
+</script>
+</body></html>

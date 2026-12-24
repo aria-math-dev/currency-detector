@@ -1,10 +1,13 @@
 """python main.py scan [--source sample|snapshot|binance] [--fee 0.001]
-python main.py serve [--host 127.0.0.1] [--port 8000]"""
+python main.py serve [--host 127.0.0.1] [--port 8000]
+python main.py log [--days 7] [--every 60] [--fee 0.001] [--file logs/prices.csv]
+python main.py report [--file logs/prices.csv]"""
 
 import argparse
 import sys
 
 from arbitrage.api import DEFAULT_FEE, make_server, scan
+from arbitrage.logger import log_prices, summarise
 from arbitrage.rates import SOURCES, RatesUnavailable, get_quotes
 
 
@@ -17,6 +20,13 @@ def main():
     serve_command = commands.add_parser("serve", help="start the REST API")
     serve_command.add_argument("--host", default="127.0.0.1")
     serve_command.add_argument("--port", type=int, default=8000)
+    log_command = commands.add_parser("log", help="record live scans to a CSV file")
+    log_command.add_argument("--days", type=float, default=7)
+    log_command.add_argument("--every", type=float, default=60, help="seconds between scans")
+    log_command.add_argument("--fee", type=float, default=DEFAULT_FEE)
+    log_command.add_argument("--file", default="logs/prices.csv")
+    report_command = commands.add_parser("report", help="summarise a log file")
+    report_command.add_argument("--file", default="logs/prices.csv")
     options = parser.parse_args()
 
     if options.command == "serve":
@@ -26,6 +36,31 @@ def main():
             server.serve_forever()
         except KeyboardInterrupt:
             server.server_close()
+        return
+
+    if options.command == "log":
+        if options.every < 5:
+            sys.exit("Error: --every must be at least 5 seconds")
+        try:
+            log_prices(options.file, options.fee, options.every, options.days)
+        except KeyboardInterrupt:
+            print("Stopped. Run the same command to continue.")
+        except ValueError as error:
+            sys.exit(f"Error: {error}")
+        return
+
+    if options.command == "report":
+        try:
+            result = summarise(options.file)
+        except (OSError, ValueError) as error:
+            sys.exit(f"Error: {error}")
+        fees = ", ".join(f"{fee * 100:g}%" for fee in result["fees"])
+        print(f"{result['first']} to {result['last']}")
+        print(f"{result['scans']} scans, {result['failed']} failed, fee {fees} per trade")
+        print(f"Loop before fees: {result['gross_share']:.2f}% of scans")
+        print(f"Loop after fees:  {result['net_share']:.2f}% of scans")
+        if result["largest_net"] is not None:
+            print(f"Largest found after fees: {result['largest_net']:+.4f}%")
         return
 
     try:
