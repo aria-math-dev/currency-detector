@@ -1,0 +1,57 @@
+import json
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from unittest.mock import patch
+
+from arbitrage.api import make_server
+from arbitrage.rates import RatesUnavailable
+
+
+class ApiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = make_server(port=0)
+        cls.server.RequestHandlerClass.log_message = lambda *args: None
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        # Skip any system proxy: the server is on this machine.
+        cls.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def call(self, path, body=None):
+        url = f"http://127.0.0.1:{self.server.server_port}{path}"
+        data = None if body is None else body.encode()
+        try:
+            with self.opener.open(urllib.request.Request(url, data=data)) as response:
+                return response.status, json.load(response)
+        except urllib.error.HTTPError as error:
+            with error:
+                return error.code, json.load(error)
+
+    def test_get(self):
+        self.assertEqual(self.call("/health"), (200, {"status": "ok"}))
+        self.assertEqual(len(self.call("/rates")[1]["quotes"]), 5)
+        self.assertTrue(self.call("/arbitrage")[1]["found"])
+        self.assertFalse(self.call("/arbitrage?fee=0.01")[1]["found"])
+
+    def test_post(self):
+        quotes = [{"base": a, "quote": b, "bid": 2, "ask": 2} for a, b in ("AB", "BC", "CA")]
+        status, result = self.call("/arbitrage", json.dumps({"quotes": quotes, "fee": 0}))
+        self.assertEqual(status, 200)
+        self.assertAlmostEqual(result["loops"][0]["profit_percent"], 700)
+
+    def test_errors(self):
+        self.assertEqual(self.call("/nope")[0], 404)
+        for path in ("?source=x", "?fee=abc", "?fee=nan", "?max_loops=0"):
+            self.assertEqual(self.call("/arbitrage" + path)[0], 400)
+        for body in ("not json", "[]", "{}", '{"quotes": 5}', '{"quotes": [], "fee": "x"}'):
+            self.assertEqual(self.call("/arbitrage", body)[0], 400)
+
+    def test_provider_down(self):
+        with patch("arbitrage.api.get_quotes", side_effect=RatesUnavailable("down")):
+            self.assertEqual(self.call("/arbitrage?source=binance")[0], 502)

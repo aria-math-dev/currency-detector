@@ -1,0 +1,11 @@
+{
+  "note": "Real Binance best bid/ask, fetched 2026-12-24.",
+  "quotes": [
+    {"base": "ETH", "quote": "BTC", "bid": 0.03184, "ask": 0.03185},
+    {"base": "BTC", "quote": "USDT", "bid": 48946.04, "ask": 48946.05},
+    {"base": "ETH", "quote": "USDT", "bid": 1558.63, "ask": 1558.64},
+    {"base": "BTC", "quote": "EUR", "bid": 45669.13, "ask": 45669.14},
+    {"base": "ETH", "quote": "EUR", "bid": 1454.24, "ask": 1454.26},
+    {"base": "EUR", "quote": "USDT", "bid": 1.0717, "ask": 1.0718}
+  ]
+}

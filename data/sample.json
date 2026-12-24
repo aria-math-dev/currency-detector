@@ -1,0 +1,10 @@
+{
+  "note": "Made-up quotes with one planted mispricing: EUR -> GBP -> USD -> EUR gains about 1.2%.",
+  "quotes": [
+    {"base": "EUR", "quote": "USD", "bid": 1.0999, "ask": 1.1001},
+    {"base": "EUR", "quote": "GBP", "bid": 0.8699, "ask": 0.8701},
+    {"base": "GBP", "quote": "USD", "bid": 1.2799, "ask": 1.2801},
+    {"base": "USD", "quote": "JPY", "bid": 149.99, "ask": 150.01},
+    {"base": "EUR", "quote": "JPY", "bid": 164.98, "ask": 165.02}
+  ]
+}
