@@ -13,6 +13,7 @@ BINANCE_URL = "https://data-api.binance.vision/api/v3/ticker/bookTicker"
 DAY_URL = "https://data-api.binance.vision/api/v3/ticker/24hr?type=MINI"
 DAY_CACHE_SECONDS = 60
 day_cache = {"time": 0, "prices": {}}
+price_memory = {}
 
 # Binance returns "ETHBTC", not "ETH" and "BTC", so we need known names to split it.
 ASSETS = ["BTC", "ETH", "BNB", "SOL", "XRP", "ADA", "DOGE", "LTC", "TRX", "LINK",
@@ -77,6 +78,16 @@ def add_day_prices(quotes):
             raise RatesUnavailable(f"Could not get Binance daily prices: {error}") from error
     for quote in quotes:
         quote.update(day_cache["prices"].get(quote["base"] + quote["quote"], {}))
+    return quotes
+
+
+def remember_prices(quotes):
+    """Keep the last 60 live prices of each pair, to draw the small lines."""
+    for quote in quotes:
+        prices = price_memory.setdefault(quote["base"] + quote["quote"], [])
+        prices.append((quote["bid"] + quote["ask"]) / 2)
+        del prices[:-60]
+        quote["history"] = list(prices)
     return quotes
 
 

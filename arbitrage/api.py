@@ -15,7 +15,8 @@ from urllib.parse import parse_qs, urlparse
 from arbitrage.detector import find_arbitrage
 from arbitrage.graph import build_edges
 from arbitrage.page import error_page, live_page
-from arbitrage.rates import SOURCES, RatesUnavailable, add_day_prices, get_quotes
+from arbitrage.rates import (SOURCES, RatesUnavailable, add_day_prices, get_quotes,
+                             remember_prices)
 
 DEFAULT_FEE = 0.001          # 0.1% per trade
 MAX_BODY_BYTES = 200_000
@@ -40,7 +41,7 @@ class Handler(BaseHTTPRequestHandler):
         source = query.get("source", "sample")
 
         if url.path == "/":
-            self.answer_page(source, query.get("fee", "0"))
+            self.answer_page(source, query.get("fee", "0"), "pause" in query)
         elif url.path == "/health":
             self.answer(lambda: {"status": "ok"})
         elif url.path == "/rates":
@@ -68,13 +69,14 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError('body must be an object with a "quotes" list')
         return scan(body["quotes"], body.get("fee", DEFAULT_FEE), body.get("max_loops", 5))
 
-    def answer_page(self, source, fee_text):
+    def answer_page(self, source, fee_text, paused):
         try:
             fee = float(fee_text)
             quotes = get_quotes(source)
             if source == "binance":
-                add_day_prices(quotes)
-            self.send(200, "text/html; charset=utf-8", live_page(SOURCES, source, quotes, fee))
+                remember_prices(add_day_prices(quotes))
+            page = live_page(SOURCES, source, quotes, fee, paused)
+            self.send(200, "text/html; charset=utf-8", page)
         except ValueError as error:
             self.send(400, "text/html; charset=utf-8", error_page(error))
         except RatesUnavailable as error:

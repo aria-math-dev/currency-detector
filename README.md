@@ -99,7 +99,7 @@ Only detection is timed, not reading input or downloading prices. C++ uses numbe
 
 | Request | Returns |
 |---|---|
-| `GET /` | trading screen, `?source=binance&fee=0.001`; live prices reload every 5 seconds |
+| `GET /` | trading screen, `?source=binance&fee=0.001`; live prices reload every 5 seconds, `&pause=1` stops that |
 | `GET /health` | status |
 | `GET /rates?source=sample` | quotes in use |
 | `GET /arbitrage?source=sample&fee=0.001&max_loops=5` | best loops found |
