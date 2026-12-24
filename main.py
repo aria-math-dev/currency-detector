@@ -1,5 +1,6 @@
 """python main.py scan [--source sample|snapshot|binance] [--fee 0.001] [--depth]
 python main.py serve [--host 127.0.0.1] [--port 8000]
+python main.py page
 python main.py log [--days 7] [--every 60] [--fee 0.001] [--file logs/prices.csv]
 python main.py report [--file logs/prices.csv]"""
 
@@ -9,6 +10,7 @@ import sys
 from arbitrage.api import DEFAULT_FEE, make_server, scan
 from arbitrage.depth import best_amount, fetch_trades
 from arbitrage.logger import log_prices, summarise
+from arbitrage.page import saved_page
 from arbitrage.rates import SOURCES, RatesUnavailable, get_quotes
 
 
@@ -23,6 +25,7 @@ def main():
     serve_command = commands.add_parser("serve", help="start the REST API")
     serve_command.add_argument("--host", default="127.0.0.1")
     serve_command.add_argument("--port", type=int, default=8000)
+    commands.add_parser("page", help="write docs/index.html from the saved prices")
     log_command = commands.add_parser("log", help="record live scans to a CSV file")
     log_command.add_argument("--days", type=float, default=7)
     log_command.add_argument("--every", type=float, default=60, help="seconds between scans")
@@ -34,11 +37,17 @@ def main():
 
     if options.command == "serve":
         server = make_server(options.host, options.port)
-        print(f"Listening on http://{options.host}:{options.port}")
+        print(f"Open http://{options.host}:{options.port}")
         try:
             server.serve_forever()
         except KeyboardInterrupt:
             server.server_close()
+        return
+
+    if options.command == "page":
+        with open("docs/index.html", "w", encoding="utf-8") as file:
+            file.write(saved_page())
+        print("Wrote docs/index.html")
         return
 
     if options.command == "log":

@@ -4,7 +4,7 @@ Finds loops of currency conversions that end with more money than they started w
 
 - **Python** (standard library only): detector, REST API, live price logger
 - **C++17**: the same negative cycle detection, for speed
-- **HTML page**: `docs/index.html` draws the loop and lets you change the fee
+- **Trading screen**: drawn by Python as plain HTML and SVG, no JavaScript
 
 ## Run
 
@@ -13,11 +13,12 @@ python main.py scan                          # made-up quotes with a planted loo
 python main.py scan --source snapshot        # real Binance prices, 24 Dec 2026
 python main.py scan --source binance         # live Binance prices
 python main.py scan --source binance --depth # also use deeper order book levels
-python main.py serve                         # REST API on http://127.0.0.1:8000
+python main.py serve                         # trading screen and REST API on http://127.0.0.1:8000
+python main.py page                          # rebuild docs/index.html from the saved prices
 python main.py log --days 7                  # record live prices every minute
 python main.py report                        # summarise the recording
 python benchmark.py                          # C++ against Python (needs g++)
-python -m unittest                           # tests (C++ and page tests need g++ and node)
+python -m unittest                           # tests (the C++ tests need g++)
 ```
 
 `--fee 0.001` means 0.1% per trade (the default).
@@ -92,13 +93,13 @@ Only detection is timed, not reading input or downloading prices. C++ uses numbe
 
 - Python finds the same best loop (up to 4 trades) as brute force on 500 random markets.
 - C++ returns the same cycle as Python on 500 random markets.
-- The page's JavaScript matches Python on 208 markets.
-- `.github/workflows/check.yml` runs the tests and a real five-minute live log on every push.
+- `.github/workflows/check.yml` runs the tests, opens the live screen and records five minutes of live prices on every push.
 
 ## API
 
 | Request | Returns |
 |---|---|
+| `GET /` | trading screen, `?source=binance&fee=0.001`; live prices reload every 5 seconds |
 | `GET /health` | status |
 | `GET /rates?source=sample` | quotes in use |
 | `GET /arbitrage?source=sample&fee=0.001&max_loops=5` | best loops found |

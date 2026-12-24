@@ -1,60 +1,71 @@
-import json
+import copy
 import os
-import random
-import shutil
-import subprocess
 import unittest
+from html.parser import HTMLParser
 
-from arbitrage.detector import break_even_fee, find_arbitrage, find_negative_cycle
-from arbitrage.graph import build_edges
-from arbitrage.rates import load_file
+from arbitrage.page import (day_change, draw_view, error_page, live_page, number, place_nodes,
+                            saved_page)
+from arbitrage.rates import SOURCES, load_file
 
-DOCS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs")
-
-SCRIPT = """
-const d = require("./detector.js"), markets = require("./markets.js");
-const input = JSON.parse(require("fs").readFileSync(0, "utf8"));
-const loops = input.map(([quotes, fee]) => {
-  const edges = d.buildEdges(quotes, fee), cycle = d.findNegativeCycle(edges);
-  if (!cycle) return null;
-  const loop = d.findBestLoop(edges);
-  return { first: cycle.map(e => e.source), path: loop.cycle.map(e => e.source),
-           gain: loop.gain, maxStart: loop.maxStart, breakEven: d.breakEvenFee(edges) };
-});
-console.log(JSON.stringify({ markets, loops }));
-"""
+PAGE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "index.html")
 
 
-@unittest.skipIf(shutil.which("node") is None, "node is not installed")
+class Ids(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.ids = []
+
+    def handle_starttag(self, tag, attrs):
+        for name, value in attrs:
+            if name == "id":
+                self.ids.append(value)
+
+
 class PageTests(unittest.TestCase):
-    def test_browser_detector_matches_python(self):
-        random.seed(3)
-        cases = []
-        for name in ("sample", "snapshot"):
-            for fee in (0, 0.0001, 0.001, 0.005):
-                cases.append((load_file(name), fee))
-        for _ in range(200):
-            quotes = []
-            for a, b in ("AB", "AC", "AD", "BC", "BD", "CD"):
-                mid = random.uniform(0.99, 1.01)
-                quotes.append({"base": a, "quote": b, "bid": mid * 0.997, "ask": mid * 1.003,
-                               "bid_size": random.uniform(1, 9), "ask_size": random.uniform(1, 9)})
-            cases.append((quotes, 0))
+    def test_saved_file_is_up_to_date(self):
+        with open(PAGE, encoding="utf-8") as file:
+            self.assertEqual(file.read(), saved_page(), "run: python main.py page")
 
-        output = subprocess.run(["node", "-e", SCRIPT], input=json.dumps(cases), cwd=DOCS,
-                                text=True, capture_output=True, check=True).stdout
-        result = json.loads(output)
-        for name in ("sample", "snapshot"):
-            self.assertEqual(result["markets"][name], load_file(name))
-        for (quotes, fee), actual in zip(cases, result["loops"], strict=True):
-            edges = build_edges(quotes, fee)
-            cycle = find_negative_cycle(edges)
-            if cycle is None:
-                self.assertIsNone(actual)
-                continue
-            self.assertEqual(actual["first"], [edge.source for edge in cycle])
-            self.assertAlmostEqual(actual["breakEven"], break_even_fee(edges))
-            expected = find_arbitrage(edges)[0]
-            self.assertEqual(actual["path"], expected["path"][:-1])
-            self.assertAlmostEqual(actual["gain"] * 100, expected["profit_percent"])
-            self.assertAlmostEqual(actual["maxStart"], expected["max_start"])
+    def test_no_javascript_and_no_repeated_ids(self):
+        page = saved_page()
+        self.assertNotIn("<script", page)
+        parser = Ids()
+        parser.feed(page)
+        self.assertEqual(len(parser.ids), len(set(parser.ids)))
+
+    def test_number(self):
+        for value, text in [(0, "0"), (48611.905, "48,611.9"), (0.0000220465, "0.0000220465"),
+                            (150, "150"), (1234567, "1,234,567")]:
+            self.assertEqual(number(value), text)
+
+    def test_paying_loop_is_green_and_losing_loop_is_red(self):
+        quotes = load_file("snapshot")
+        self.assertIn("Loops that pay", draw_view(quotes, 0, 0))
+        losing = draw_view(quotes, 0.001, 0)
+        self.assertIn("Closest loop", losing)
+        self.assertNotIn("Loops that pay", losing)
+        self.assertIn('stroke="var(--down)" stroke-width="5"', losing)
+
+    def test_no_loop_at_all(self):
+        quotes = [{"base": "A", "quote": "B", "bid": 1, "ask": 1.1}]
+        self.assertIn("Nothing pays at these prices", draw_view(quotes, 0, 0))
+
+    def test_every_currency_gets_its_own_place(self):
+        names = list("ABCDEFGHIJKLMNOPQ")
+        places = place_nodes(names, ["C", "F", "A", "Q"])
+        self.assertEqual(set(places), set(names))
+        self.assertEqual(len({(round(x), round(y)) for x, y in places.values()}), 17)
+
+    def test_pair_without_day_prices(self):
+        quotes = copy.deepcopy(load_file("snapshot"))
+        del quotes[3]["open"]
+        self.assertIsNone(day_change(quotes[3]))
+        self.assertIn("32 pairs", draw_view(quotes, 0, 0))
+
+    def test_only_live_prices_reload(self):
+        quotes = load_file("snapshot")
+        self.assertIn("refresh", live_page(SOURCES, "binance", quotes, 0))
+        self.assertNotIn("refresh", live_page(SOURCES, "snapshot", quotes, 0))
+
+    def test_text_is_escaped(self):
+        self.assertNotIn("<b>x", error_page("<b>x"))

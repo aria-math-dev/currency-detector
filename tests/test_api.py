@@ -39,6 +39,24 @@ class ApiTests(unittest.TestCase):
         self.assertTrue(self.call("/arbitrage")[1]["found"])
         self.assertFalse(self.call("/arbitrage?fee=0.01")[1]["found"])
 
+    def test_screen(self):
+        def status(path):
+            url = f"http://127.0.0.1:{self.server.server_port}{path}"
+            try:
+                with self.opener.open(url) as response:
+                    self.assertIn("text/html", response.headers["Content-Type"])
+                    return response.status
+            except urllib.error.HTTPError as error:
+                error.close()
+                return error.code
+
+        self.assertEqual(status("/"), 200)
+        self.assertEqual(status("/?source=snapshot&fee=0.001"), 200)
+        for path in ("/?source=x", "/?fee=abc", "/?fee=nan", "/?fee=2"):
+            self.assertEqual(status(path), 400)
+        with patch("arbitrage.api.get_quotes", side_effect=RatesUnavailable("down")):
+            self.assertEqual(status("/?source=binance"), 502)
+
     def test_post(self):
         quotes = [{"base": a, "quote": b, "bid": 2, "ask": 2} for a, b in ("AB", "BC", "CA")]
         status, result = self.call("/arbitrage", json.dumps({"quotes": quotes, "fee": 0}))

@@ -1,5 +1,6 @@
 """REST API built on Python's own http.server.
 
+GET  /             trading screen, ?source=sample&fee=0.001
 GET  /health
 GET  /rates?source=sample
 GET  /arbitrage?source=sample&fee=0.001&max_loops=5
@@ -13,7 +14,8 @@ from urllib.parse import parse_qs, urlparse
 
 from arbitrage.detector import find_arbitrage
 from arbitrage.graph import build_edges
-from arbitrage.rates import RatesUnavailable, get_quotes
+from arbitrage.page import error_page, live_page
+from arbitrage.rates import SOURCES, RatesUnavailable, add_day_prices, get_quotes
 
 DEFAULT_FEE = 0.001          # 0.1% per trade
 MAX_BODY_BYTES = 200_000
@@ -37,7 +39,9 @@ class Handler(BaseHTTPRequestHandler):
         query = {key: values[0] for key, values in parse_qs(url.query).items()}
         source = query.get("source", "sample")
 
-        if url.path == "/health":
+        if url.path == "/":
+            self.answer_page(source, query.get("fee", "0"))
+        elif url.path == "/health":
             self.answer(lambda: {"status": "ok"})
         elif url.path == "/rates":
             self.answer(lambda: {"source": source, "quotes": get_quotes(source)})
@@ -64,6 +68,18 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError('body must be an object with a "quotes" list')
         return scan(body["quotes"], body.get("fee", DEFAULT_FEE), body.get("max_loops", 5))
 
+    def answer_page(self, source, fee_text):
+        try:
+            fee = float(fee_text)
+            quotes = get_quotes(source)
+            if source == "binance":
+                add_day_prices(quotes)
+            self.send(200, "text/html; charset=utf-8", live_page(SOURCES, source, quotes, fee))
+        except ValueError as error:
+            self.send(400, "text/html; charset=utf-8", error_page(error))
+        except RatesUnavailable as error:
+            self.send(502, "text/html; charset=utf-8", error_page(error))
+
     def answer(self, work):
         """Run work() and turn its result or error into a response."""
         try:
@@ -76,9 +92,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, result)
 
     def send_json(self, status, data):
-        body = json.dumps(data, indent=2).encode()
+        self.send(status, "application/json", json.dumps(data, indent=2))
+
+    def send(self, status, content_type, text):
+        body = text.encode()
         self.send_response(status)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
