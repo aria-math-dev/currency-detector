@@ -217,11 +217,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def send(self, status, content_type, text):
         body = text.encode()
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except OSError:
+            self.close_connection = True   # the browser left
 
 
 class Server(ThreadingHTTPServer):

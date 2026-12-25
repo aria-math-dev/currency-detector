@@ -54,7 +54,8 @@ class Answer:
     """What the detector says about one tick."""
 
     def __init__(self, quotes, fee):
-        without_fee = build_edges(quotes)
+        # An exchange that always charges more is left out here, unless fees are left out altogether.
+        without_fee = build_edges([quote for quote in quotes if fee == 0 or not quote.get("least_fee")])
         self.edges = build_edges(quotes, fee)
         self.limit = break_even_fee(without_fee)
         # The best loops, paying or not, so a losing market shows its loss.
@@ -101,7 +102,7 @@ def draw_view(source, moments, fee, view_id, menu, controls, seats=None):
     else:
         charts = draw_market_chart(quotes) + fees
         fees = ""
-    status = turns([f"<dl>{status_numbers(answer, tick)}</dl>" for tick, answer in zip(moments, answers)])
+    status = turns([f"<dl>{status_numbers(answer, tick, fee)}</dl>" for tick, answer in zip(moments, answers)])
     loops = turns([draw_loops(answer.ranked, answer.finished, answer.currencies) for answer in answers])
     proof = turns([draw_proof(answer.path, answer.edges, answer.cycle) or "<section></section>" for answer in answers])
     study = draw_study(load_study()) if source == "all" else ""

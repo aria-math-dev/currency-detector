@@ -192,15 +192,16 @@ def cash(value):
     return f"{value:,.2f}" if value >= 1 else f"{value:.4f}"
 
 
-def status_numbers(answer, quotes):
+def status_numbers(answer, quotes, fee):
+    title = "Best Loop" if fee > 0 else "Best Loop before fees"
     if not answer.ranked:
-        numbers = [("Best Loop", "none")]
+        numbers = [(title, "none")]
     else:
         best = answer.ranked[0]
         gain = best["profit_percent"]
         tone = colour(gain)
         word = "Profit" if gain > 0 else "Loss"
-        numbers = [("Best Loop", f'<span class="{tone}">{percent(gain)}</span>')]
+        numbers = [(title, f'<span class="{tone}">{percent(gain)}</span>')]
         worth = dollars(best["currency"], {(quote["base"], quote["quote"]): quote for quote in quotes})
         if best["max_start"] is not None and worth is not None:
             numbers += [(word, f'<span class="{tone}">${cash(abs(best["max_profit"]) * worth)}</span>'),

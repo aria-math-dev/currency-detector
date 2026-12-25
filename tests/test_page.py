@@ -82,7 +82,7 @@ class PageTests(unittest.TestCase):
         quotes = make_forex(14)
         self.assertEqual(find_arbitrage(build_edges(quotes)), [])
         screen = finished_page("all", [quotes], 0)
-        self.assertIn('<dt>Best Loop</dt><dd><span class="down">', screen)
+        self.assertIn('<dt>Best Loop before fees</dt><dd><span class="down">', screen)
         self.assertIn("--tone:var(--down)", screen)
 
     def test_no_loop_at_all(self):
@@ -132,6 +132,13 @@ class PageTests(unittest.TestCase):
         self.assertNotIn("history", first[-1])
         self.assertIn("history", first[0])
         self.assertIn(">INR</text>", view(quotes + [rupee], 0))
+
+    def test_break_even_leaves_out_an_exchange_that_costs_more(self):
+        quotes = [{"base": a, "quote": b, "bid": 1.01, "ask": 1.02} for a, b in ("AB", "BC", "CA")]
+        self.assertIn("<dt>Break-even</dt><dd>0.99%", view(quotes, 0.001))
+        quotes[0]["least_fee"] = 0.05
+        self.assertIn("<dt>Break-even</dt><dd>0.99%", view(quotes, 0))
+        self.assertIn("<dt>Break-even</dt><dd>0%", view(quotes, 0.001))
 
     def test_the_recorded_page_says_when_and_how_trading_went(self):
         screen = finished_page("recorded", get_moments("recorded"), 0.0001)

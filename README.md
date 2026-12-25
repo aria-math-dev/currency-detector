@@ -91,7 +91,7 @@ Five minutes of live Binance prices, 25 December 2026, 07:53 to 07:58 UTC: 514,6
 | 50 ms | 61 | 281 | 20 | 0 | −$12.50 |
 | 200 ms | 20 | 314 | 24 | 0 | −$21.69 |
 
-Five runs of five minutes, all that day. The market changes a lot, the answer does not:
+Six runs of five minutes, all that day. The market changes a lot, the answer does not:
 
 | Start, UTC | A loop pays at 0.01% | Gaps of a cent or more | 0 ms | 10 ms | 50 ms | 200 ms |
 |---|---|---|---|---|---|---|
@@ -100,6 +100,7 @@ Five runs of five minutes, all that day. The market changes a lot, the answer do
 | 07:53 | 42.8% of the time | 362 | +$12.64 | −$4.00 | −$12.50 | −$21.69 |
 | 08:20 | 18.6% of the time | 23 | +$0.54 | −$1.46 | −$1.76 | −$1.98 |
 | 08:30 | | 193 | +$4.37 | −$0.94 | −$3.80 | −$5.56 |
+| 09:41 | 40.9% of the time | 391 | +$9.97 | −$7.65 | −$14.61 | −$18.71 |
 
 How a pretend trade works:
 
@@ -111,9 +112,9 @@ How a pretend trade works:
 
 **Risk limits.** `watch` stops the pretend account after losing 5 dollars (`--max-loss`), after 20 losses in a row (`--max-losses`), or when a file named `STOP` appears. The results above are without limits, so that nothing is hidden.
 
-**The other two markets**, recorded at 08:35 UTC. Forex: no loop paid even without a fee, because the banks' spreads are wider than any gap. Rupee: a loop always paid before fees, but none survived a fee above 0.18% per trade.
+**The other two markets**, recorded at 08:35 UTC. Forex: no loop paid even without a fee, because the banks' spreads are wider than any gap. Rupee: a loop always paid before fees, but none survived a fee above 0.18% per trade, and CoinDCX charges 0.59% on rupee pairs.
 
-Twenty-five minutes is a check, not a study. A job on GitHub takes a five-minute sample every hour until 1 January 2027 and keeps the result on the **[evidence branch](https://github.com/aria-math-dev/currency-arbitrage-detector/tree/evidence)**. It also tests whether better trading rules would help, choosing them on one half of the gaps and judging them on the other.
+Half an hour is a check, not a study. A job on GitHub takes a five-minute sample every hour until 1 January 2027 and keeps the result on the **[evidence branch](https://github.com/aria-math-dev/currency-arbitrage-detector/tree/evidence)**. It also tests whether better trading rules would help, choosing them on one half of the gaps and judging them on the other.
 
 ## Low latency engine
 
