@@ -75,7 +75,7 @@ class Engine:
             raise ValueError("this market is too large for the engine")
 
     def __del__(self):
-        if getattr(self, "handle", None):
+        if library is not None and getattr(self, "handle", None):   # library is gone while Python shuts down
             library.engine_free(self.handle)
 
     def set(self, rates):
