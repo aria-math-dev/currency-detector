@@ -17,6 +17,7 @@ from arbitrage.paper import BUDGET, LEAST, PaperTrader
 
 COLUMNS = ["opened_utc", "seconds", "best_percent", "path", "fee", "seen_to_close"]
 LOOPS = 10       # how many of the best loops to compare in dollars
+STEPS = 20_000   # about 0.2 ms of searching per price. Longer, and we would fall behind the market
 LOOK_EVERY = 5   # seconds, the same as python main.py log --every 5
 
 
@@ -42,8 +43,11 @@ class Watcher:
         self.next_look = 0
         self.looks = 0
         self.looks_open = 0
-        self.first_rates = []
-        self.kept = [] if keep_prices else None   # (place, sell, buy), for cpp/latency.cpp
+        self.shortest_search = 99    # every loop of up to this many trades was considered, at every price
+        self.busy = 0                # nanoseconds spent on prices, to see if we keep up
+        self.keeping = keep_prices   # until the first lost connection, for cpp/latency.cpp
+        self.kept = []               # (place, sell, buy)
+        self.first = None            # the trades and rates before that
         self.first_times = deque(maxlen=200_000)   # nanoseconds until the best loop of up to 4 trades
         self.times = deque(maxlen=200_000)         # nanoseconds until the best loops of any length
 
@@ -52,7 +56,7 @@ class Watcher:
         self.end(time.monotonic(), seen=False)
         self.trader.forget()
         if self.engine is not None:
-            self.kept = None   # prices were missed, so stop keeping them
+            self.keeping = False   # prices were missed
         self.market = {(quote["base"], quote["quote"]): quote for quote in quotes}
         self.trades = []
         rates = []
@@ -62,11 +66,11 @@ class Watcher:
         self.engine = Market(self.trades, rates)
         self.fast = self.engine.listen()   # not possible if there are too many loops to list
         self.rates_now = rates
-        if self.kept is not None:
-            self.first_rates = list(rates)
+        if self.keeping:
+            self.first = self.trades, list(rates)
         self.since = time.monotonic()
         self.next_look = self.since + LOOK_EVERY
-        self.check(self.since, self.engine.search(LOOPS)[0], seen=False)
+        self.check(self.since, self.engine.search(LOOPS, steps=STEPS)[0], seen=False)
 
     def rates(self, quote):
         return [quote["bid"] * (1 - self.fee), 1 / quote["ask"] * (1 - self.fee)]
@@ -91,12 +95,14 @@ class Watcher:
         else:
             self.rates_now[2 * place:2 * place + 2] = [sell, buy]
             self.engine.set(self.rates_now)
-        loops, _ = self.engine.search(LOOPS)
+        loops, finished = self.engine.search(LOOPS, steps=STEPS)
+        self.shortest_search = min(self.shortest_search, finished)
         self.times.append(time.perf_counter_ns() - start)
         self.prices += 1
-        if self.kept is not None:
+        if self.keeping:
             self.kept.append((place, sell, buy))
         self.check(time.monotonic(), loops, seen=True)
+        self.busy += time.perf_counter_ns() - start
 
     def path_of(self, trades):
         return [self.trades[trades[0]][0]] + [self.trades[trade][1] for trade in trades]
@@ -146,17 +152,21 @@ class Watcher:
                 ordered = sorted(times)
                 text.append(f"Price to {name}: {ordered[len(ordered) // 2] / 1000:.1f} microseconds (median), "
                             f"{ordered[len(ordered) * 99 // 100] / 1000:.1f} (99%), Python included")
+        if self.times and self.watched_seconds:
+            text.append(f"Every loop of up to {self.shortest_search} trades was considered at every price. "
+                        f"Busy {self.busy / self.watched_seconds / 1e7:.1f}% of the time")
         return text + self.trader.summary()
 
     def save_prices(self, path):
         """The market and every price that followed, in the form cpp/latency.cpp reads."""
         names = {}
-        for trade in self.trades:
+        trades, rates = self.first
+        for trade in trades:
             for name in trade:
                 names.setdefault(name, len(names))
         with open(path, "w", encoding="utf-8") as file:
-            file.write(f"{len(names)} {len(self.trades)} {2 * len(self.kept)}\n")
-            for (source, target), rate in zip(self.trades, self.first_rates):
+            file.write(f"{len(names)} {len(trades)} {2 * len(self.kept)}\n")
+            for (source, target), rate in zip(trades, rates):
                 file.write(f"{names[source]} {names[target]} {rate!r}\n")
             for place, sell, buy in self.kept:
                 file.write(f"{2 * place} {sell!r}\n{2 * place + 1} {buy!r}\n")

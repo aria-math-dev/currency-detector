@@ -94,6 +94,16 @@ class PaperTests(unittest.TestCase):
         self.assertEqual(journey.way_home("X", prices), "BTC")
         self.assertIsNone(journey.way_home("Y", prices))
 
+    def test_one_stuck_currency_is_sold_through_another(self):
+        size = {"bid_size": 9, "ask_size": 9}
+        prices = {("BTC", "USDT"): {"bid": 7, "ask": 7, **size}, ("X", "BTC"): {"bid": 1, "ask": 1, **size}}
+        journey = Trip(0, PATH, 100, 0, market())
+        journey.leg, journey.planned, journey.stuck = 3, False, {"X": 2.0, "BTC": 1.0}
+        for second in range(3):
+            journey.run(second, {name: dict(quote) for name, quote in prices.items()}, {}, 0)
+        self.assertEqual(journey.outcome, "broken")
+        self.assertAlmostEqual(journey.cash, 21)   # 2 X become 2 BTC, and 3 BTC become 21 USDT
+
     def test_rounding_leaves_crumbs(self):
         # 105 USDT buys 10.5 ETH, rounded down to 10. The other 5 USDT were never spent.
         journey = trip(0, market(), start=105, rules={("ETH", "USDT"): rule(step=1)})

@@ -189,7 +189,8 @@ class WatchTests(unittest.TestCase):
         self.assertIn("Real prices, 3 currencies, 3 pairs", output)
         self.assertIn("memory allocations in 100 prices: 0", output)
         watcher.reset(fresh())
-        self.assertIsNone(watcher.kept)   # prices were missed
+        watcher.on_price(0, q("A", "B", 1.00, 1.01))
+        self.assertEqual(len(watcher.kept), 50)   # prices were missed, so it stopped after the first 50
 
     def test_watching_a_stream(self):
         server = FakeBinance([[0.2, price("AB", 1.05, 1.06), 0.1, price("AB", 1.0, 1.01), 2.0]])

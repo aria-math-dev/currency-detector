@@ -81,14 +81,14 @@ class Market:
     def set(self, rates):
         library.market_set(self.handle, (ctypes.c_double * self.count)(*rates))
 
-    def search(self, want, shortest=2, limit=-detector.EPSILON):
+    def search(self, want, shortest=2, limit=-detector.EPSILON, steps=None):
         """Return (loops, finished). Each loop is (weight, trade numbers), best first.
 
         By default only loops that pay. Every loop of up to `finished` trades was considered.
         """
         weights, lengths = (ctypes.c_double * want)(), (ctypes.c_int * want)()
         trades, finished = (ctypes.c_int * (want * self.nodes))(), ctypes.c_int()
-        found = library.market_search(self.handle, want, shortest, limit, MOST_STEPS,
+        found = library.market_search(self.handle, want, shortest, limit, steps or MOST_STEPS,
                                       weights, trades, lengths, ctypes.byref(finished))
         loops = [(weights[i], trades[i * self.nodes:i * self.nodes + lengths[i]]) for i in range(found)]
         return loops, finished.value

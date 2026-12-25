@@ -182,7 +182,8 @@ class Trip:
     def go_home(self, market, rules, fee):
         """Sell what we are stuck with at today's price. Returns False if nothing could be sold."""
         moved = False
-        for name, amount in list(self.stuck.items()):
+        for name in list(self.stuck):
+            amount = self.stuck[name]   # read now, because selling another one may have added to it
             target = self.way_home(name, market)
             if target is None:
                 del self.stuck[name]   # no way to sell it, so count it as lost
@@ -274,4 +275,7 @@ class PaperTrader:
                         f"{count['broken']} broken off halfway, {count['missed']} missed, "
                         f"{count['refused']} refused as too small, "
                         f"result {sum(trip.profit() for trip in trips):+.4f} dollars")
+            worst = min(trips, key=lambda trip: trip.profit())
+            if worst.profit() < 0:
+                text.append(f"    worst one: {worst.profit():+.4f} dollars, {'>'.join(worst.path)}")
         return text
