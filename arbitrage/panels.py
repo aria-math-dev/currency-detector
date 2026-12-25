@@ -243,7 +243,7 @@ def draw_verdict(cycle):
     path = [cycle[0].source] + [edge.target for edge in cycle]
     gain = percent((math.exp(-sum(edge.weight for edge in cycle)) - 1) * 100)
     return (f"at least one loop pays. It stops at the first one it meets, "
-            f"{escape(' > '.join(path))} ({gain}); the table above ranks the rest")
+            f"{escape(' > '.join(path))} ({gain}); the table above ranks those of up to 4 trades")
 
 
 def draw_proof(path, edges, cycle):
