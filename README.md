@@ -4,13 +4,13 @@
 
 ![The trading screen: a loop opens, closes, and another one opens](docs/demo.gif)
 
-Finds loops of currency trades that end with more money than they started with, after the spread, fees and order size. It uses Bellman-Ford negative cycle detection, on real prices from three markets:
+Finds loops of currency trades that end with more money than they started with, after the spread, fees and order size. It uses Bellman-Ford negative cycle detection, on real prices from three markets. New to this? Start with **[the project explained from zero](docs/explained.md)**.
 
 | Market | Source | Currencies | How it arrives |
 |---|---|---|---|
-| Crypto | Binance | 17 | pushed, about 500 to 1,700 prices a second |
+| Crypto and rupee | Binance, joined with the rupee order books of CoinDCX (India) | 18, with INR | Binance pushes about 500 to 1,700 prices a second, the rupee is asked every 3 seconds |
 | Forex | bank rates from TrueFX | 7: USD, EUR, GBP, JPY, CHF, CAD, AUD | asked every 3 seconds |
-| Rupee | CoinDCX, an Indian exchange | 13, with INR | asked every 3 seconds |
+| CoinDCX alone | everything on one Indian exchange | 13, with INR | asked every 3 seconds |
 
 None of them needs an account or a key.
 
@@ -25,10 +25,11 @@ On Windows, double-click `start.bat`. Or use the commands:
 ```
 python main.py build                         # optional: compile the C++ engine (needs g++)
 python main.py serve                         # trading screen and REST API on http://127.0.0.1:8000
-python main.py scan --source binance         # one live scan (also: forex, india)
+python main.py scan                          # one live scan (--source binance, forex or india)
 python main.py scan --source binance --depth # use deeper order book prices too
 python main.py watch --fee 0.0001 --minutes 5 # time every gap and pretend to trade it (needs build)
 python main.py record                        # record real prices for the public page (needs build)
+python main.py delay                         # how late an order from this computer would be
 python main.py log --days 7 --every 5        # record live prices
 python main.py study                         # turn the recording into results on the screen
 python benchmark.py                          # speed measurements (needs g++)
@@ -66,6 +67,8 @@ Bellman-Ford takes `O(V * E)` at worst, but stops at the first pass that finds a
 | `arbitrage/search.py` | the best loops of any length (`cpp/search.h` is the same in C++) |
 | `cpp/engine.h` | the low latency engine |
 | `arbitrage/paper.py` | pretend trades, one order at a time |
+| `arbitrage/risk.py` | loss limits and the stop switch |
+| `arbitrage/screens.py` | one drawing for all visitors |
 
 ## Results
 
@@ -104,10 +107,13 @@ How a pretend trade works:
 - An order fills only at the price we saw or better, using the prices and sizes that were really there when it arrived. So if somebody else was faster, we notice.
 - If a price is gone halfway, we sell what we are holding at the price of that moment and take the loss.
 - Binance's own order minimums and size steps apply.
+- `watch` first measures how long an order from your computer needs, and trades with that delay too.
+
+**Risk limits.** `watch` stops the pretend account after losing 5 dollars (`--max-loss`), after 20 losses in a row (`--max-losses`), or when a file named `STOP` appears. The results above are without limits, so that nothing is hidden.
 
 **The other two markets**, recorded at 08:35 UTC. Forex: no loop paid even without a fee, because the banks' spreads are wider than any gap. Rupee: a loop always paid before fees, but none survived a fee above 0.18% per trade.
 
-Twenty-five minutes is a check, not a study. `log` and `study` exist to measure a week.
+Twenty-five minutes is a check, not a study. A job on GitHub takes a five-minute sample every hour until 1 January 2027 and keeps the result on the **[evidence branch](https://github.com/aria-math-dev/currency-arbitrage-detector/tree/evidence)**. It also tests whether better trading rules would help, choosing them on one half of the gaps and judging them on the other.
 
 ## Low latency engine
 
@@ -134,11 +140,17 @@ The first row is the best case: prices arrive back to back, so everything is sti
 
 **Checked by:** trying every possible loop on 650 random markets, C++ against Python on 800, 70 currencies that all trade with each other (about 12 ms), 400 single prices, and two visitors with different fees at the same time. Every push also runs a live test against Binance.
 
+## Putting it on the internet
+
+By default only your own computer can connect. To let others in, set a password in the environment variable `ARBITRAGE_PASSWORD` and add `--host 0.0.0.0`. Without a password it refuses to start. The password travels unprotected over plain HTTP, so put it behind a server that adds HTTPS.
+
+Everybody who looks at the same market and fee gets the same drawing. With 400 visitors at once, the server drew each update only once and nobody was turned away. Up to 500 can connect.
+
 ## REST API
 
 | Request | Returns |
 |---|---|
-| `GET /arbitrage?source=india&fee=0.001` | best loops |
+| `GET /arbitrage?source=all&fee=0.001` | best loops |
 | `POST /arbitrage` | best loops in your own quotes: `{"fee": 0, "quotes": [{"base", "quote", "bid", "ask"}]}` |
 | `GET /rates?source=forex` | the quotes in use |
 | `GET /health` | status |
@@ -149,7 +161,8 @@ Bad input returns 400. If Binance cannot be reached, 502.
 
 - The public page has no server, so it plays the last minute of a real recording and says when that was. Live prices need `python main.py serve`.
 - Banks do not trade forex at weekends and on some holidays. The screen then says how old the last price is.
-- TrueFX and CoinDCX send no order sizes, so for those markets only the percentage is known. On CoinDCX, pairs without INR come from Binance.
+- TrueFX sends no order sizes, and neither does CoinDCX's list of all its prices. So for those two screens only the percentage is known. The main market has sizes for every pair, the rupee included.
+- A loop through the rupee uses two exchanges, so you would need money on both. The pretend trades use Binance only. Rupee trades always count CoinDCX's own fee of 0.59% (0.5% plus GST), unless you choose "no fee".
 - Stock indexes such as the Sensex are not here on purpose. A loop needs things that can be swapped for each other, and an index cannot.
 - Prices of different pairs arrive at slightly different moments, and Binance sends no timestamp with them. So some very short gaps may never have existed. The delayed pretend trades are the check on that.
 - Pretend trades use real prices and sizes, but only a real order can show who is first when two arrive together.
