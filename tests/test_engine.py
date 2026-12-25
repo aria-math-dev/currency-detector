@@ -33,7 +33,7 @@ class EngineTests(unittest.TestCase):
         if engine.library is None:
             raise AssertionError("the engine was built but cannot be loaded")
 
-    def same(self, edges, fees=(0.0005, 0.002)):
+    def same(self, edges):
         ours, python = engine.find_arbitrage(edges), detector.find_arbitrage(edges)
         self.assertEqual(len(ours), len(python))
         for a, b in zip(ours, python):
@@ -41,10 +41,13 @@ class EngineTests(unittest.TestCase):
         if python:
             self.assertEqual(ours[0]["path"], python[0]["path"])
         self.assertAlmostEqual(engine.break_even_fee(edges), detector.break_even_fee(edges))
-        for fee in fees:
-            path = engine.closest_loop(edges, fee)
-            with patch("arbitrage.engine.library", None):
-                self.assertEqual(path, engine.closest_loop(edges, fee))
+        ranked = engine.rank_loops(edges)
+        with patch("arbitrage.engine.library", None):
+            slow = engine.rank_loops(edges)
+        self.assertEqual(len(ranked), len(slow))
+        for a, b in zip(ranked, slow):
+            self.assertAlmostEqual(a["profit_percent"], b["profit_percent"])
+            self.assertGreater(len(a["path"]), 3)
         return len(python)
 
     def test_same_answers_as_python_on_random_markets(self):

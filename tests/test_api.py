@@ -11,6 +11,16 @@ from arbitrage.api import make_server
 from arbitrage.rates import RatesUnavailable
 
 
+class SilentStream:
+    """A price stream that never connects, so tests stay off the network."""
+
+    def quotes(self):
+        return None
+
+    def speed(self):
+        return 0
+
+
 class ApiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -56,7 +66,8 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(status("/?source=snapshot&fee=0.001"), 200)
         for path in ("/?source=x", "/?fee=abc", "/?fee=nan", "/?fee=2"):
             self.assertEqual(status(path), 400)
-        with patch("arbitrage.api.get_quotes", side_effect=RatesUnavailable("down")):
+        with patch("arbitrage.api.get_quotes", side_effect=RatesUnavailable("down")), \
+                patch("arbitrage.api.price_stream", return_value=SilentStream()):
             self.assertEqual(status("/?source=binance"), 502)
 
     def test_live_page_keeps_adding_screens(self):
@@ -72,6 +83,7 @@ class ApiTests(unittest.TestCase):
         with patch("arbitrage.api.get_quotes", side_effect=prices), \
                 patch("arbitrage.api.add_day_prices", side_effect=lambda quotes: quotes), \
                 patch("arbitrage.api.add_history", side_effect=lambda quotes: quotes), \
+                patch("arbitrage.api.price_stream", return_value=SilentStream()), \
                 patch("arbitrage.api.STREAM_SECONDS", 0), patch("arbitrage.api.STREAM_UPDATES", 4):
             with self.opener.open(url) as response:
                 page = response.read().decode()

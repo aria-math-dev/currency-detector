@@ -47,6 +47,14 @@ jobs:
           # The moving page never ends, so stop it after 20 seconds and look for a third update.
           curl --silent --max-time 20 -o stream.html "http://127.0.0.1:8000/?source=binance" || true
           grep -q 'id="view2"' stream.html
+          grep -q 'prices/s' stream.html   # the prices came from the stream, not from asking
+      - name: Watch every price for two minutes
+        run: |
+          set -o pipefail
+          python3 main.py build
+          python3 main.py watch --fee 0.0001 --minutes 2 | tee watch.txt
+          grep -q "prices in" watch.txt
+          echo "::notice title=Two minute watch::$(tail -4 watch.txt | tr '\n' ';')"
       - name: Log live prices for five minutes
         run: |
           set -o pipefail

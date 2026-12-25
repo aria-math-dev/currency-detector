@@ -72,8 +72,11 @@ def trace_cycle(edge_into):
     return None
 
 
-def all_profitable_loops(edges, max_trades=MAX_TRADES):
-    """Try every loop of up to max_trades trades and keep the profitable ones."""
+def all_profitable_loops(edges, max_trades=MAX_TRADES, lowest=1 + EPSILON):
+    """Try every loop of up to max_trades trades and keep the profitable ones.
+
+    lowest is what 1 must at least turn into. With 0, losing loops are kept too.
+    """
     # With several edges for the same trade, only the best rate matters.
     best_edge = {}
     order = {}
@@ -93,7 +96,7 @@ def all_profitable_loops(edges, max_trades=MAX_TRADES):
         for edge in leaving[node]:
             new_amount = amount * edge.rate
             if edge.target == start:
-                if new_amount > 1 + EPSILON:
+                if new_amount > lowest:
                     loops.append(path + [edge])
             # Only visit nodes listed after start, so each loop is found once
             # and not again from each of its other currencies.

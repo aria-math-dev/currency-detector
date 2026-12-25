@@ -32,23 +32,23 @@ static int copyLoop(const Loop& loop, int* trades) {
     return loop.length;
 }
 
-// Writes the best `want` loops that pay, best first: 4 places per loop in
-// `trades` and its number of trades in `lengths`. Returns how many were written.
-// `cost` is an extra weight per trade, used only to rank them.
-EXPORT int engine_best(void* handle, int want, double cost, int* trades, int* lengths) {
+// Writes the best `want` loops, best first: 4 places per loop in `trades` and
+// its number of trades in `lengths`. Returns how many were written.
+// Only loops of at least `shortest` trades whose weight is below `limit` count.
+EXPORT int engine_best(void* handle, int want, int shortest, double limit, int* trades, int* lengths) {
     LoopEngine* engine = (LoopEngine*)handle;
-    std::vector<std::pair<double, int>> paying;
+    std::vector<std::pair<double, int>> chosen;
     const std::vector<Loop>& loops = engine->loops();
     for (int id = 0; id < (int)loops.size(); id++) {
         double weight = engine->weightOf(loops[id]);
-        if (weight < -SMALLEST_GAIN) {
-            paying.push_back({weight + cost * loops[id].length, id});
+        if (weight < limit && loops[id].length >= shortest) {
+            chosen.push_back({weight, id});
         }
     }
-    int found = std::min(want, (int)paying.size());
-    std::partial_sort(paying.begin(), paying.begin() + found, paying.end());
+    int found = std::min(want, (int)chosen.size());
+    std::partial_sort(chosen.begin(), chosen.begin() + found, chosen.end());
     for (int i = 0; i < found; i++) {
-        lengths[i] = copyLoop(loops[paying[i].second], trades + MAX_TRADES * i);
+        lengths[i] = copyLoop(loops[chosen[i].second], trades + MAX_TRADES * i);
     }
     return found;
 }
@@ -62,6 +62,17 @@ EXPORT double engine_break_even(void* handle) {
         best = std::max(best, 1 - std::exp(engine->weightOf(loop) / loop.length));
     }
     return best;
+}
+
+// Sum of the weights of any list of trades.
+EXPORT double engine_weight(void* handle, int length, const int* trades) {
+    Loop loop;
+    loop.length = length;
+    const uint16_t empty = ((LoopEngine*)handle)->emptyTrade();
+    for (int i = 0; i < MAX_TRADES; i++) {
+        loop.trades[i] = i < length ? (uint16_t)trades[i] : empty;
+    }
+    return ((LoopEngine*)handle)->weightOf(loop);
 }
 
 // One new rate. Writes the best loop using that trade and returns its length.

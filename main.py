@@ -2,6 +2,7 @@
 python main.py build
 python main.py serve [--host 127.0.0.1] [--port 8000]
 python main.py page
+python main.py watch [--fee 0.0002] [--minutes 5] [--file logs/gaps.csv]
 python main.py log [--days 7] [--every 60] [--fee 0.001] [--file logs/prices.csv]
 python main.py study [--file logs/prices.csv]"""
 
@@ -15,7 +16,9 @@ from arbitrage import engine
 from arbitrage.logger import log_prices
 from arbitrage.page import saved_page
 from arbitrage.rates import SOURCES, RatesUnavailable, get_quotes
+from arbitrage.stream import PriceStream
 from arbitrage.study import length_of, read_log, save_study, study
+from arbitrage.watch import watch
 
 
 def write_page():
@@ -36,6 +39,10 @@ def main():
     serve_command.add_argument("--port", type=int, default=8000)
     commands.add_parser("build", help="compile the C++ engine (needs g++)")
     commands.add_parser("page", help="write docs/index.html from the saved prices")
+    watch_command = commands.add_parser("watch", help="time every gap, price by price (needs build)")
+    watch_command.add_argument("--fee", type=float, default=0.0002)
+    watch_command.add_argument("--minutes", type=float, default=5)
+    watch_command.add_argument("--file", help="also add each gap to this CSV file")
     log_command = commands.add_parser("log", help="record live scans to a CSV file")
     log_command.add_argument("--days", type=float, default=7)
     log_command.add_argument("--every", type=float, default=60, help="seconds between scans")
@@ -65,6 +72,17 @@ def main():
     if options.command == "page":
         write_page()
         print("Wrote docs/index.html")
+        return
+
+    if options.command == "watch":
+        if engine.library is None:
+            sys.exit("Error: this needs the C++ engine. Run: python main.py build")
+        try:
+            print("Watching every price. Ctrl+C stops early.")
+            _, summary = watch(PriceStream(), options.fee, options.minutes * 60, options.file)
+        except ValueError as error:
+            sys.exit(f"Error: {error}")
+        print("\n".join(summary))
         return
 
     if options.command == "log":

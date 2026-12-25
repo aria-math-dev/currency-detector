@@ -46,18 +46,26 @@ class PageTests(unittest.TestCase):
                             (150, "150"), (1234567, "1,234,567")]:
             self.assertEqual(number(value), text)
 
-    def test_paying_loop_is_green_and_losing_loop_is_red(self):
+    def test_gain_is_green_and_loss_is_red(self):
         quotes = load_file("snapshot")
-        self.assertIn("<h2>Loops that pay", view(quotes, 0))
-        losing = view(quotes, 0.001)
-        self.assertIn("Closest Loop", losing)
-        self.assertNotIn("<h2>Loops that pay", losing)
-        self.assertIn("--tone:var(--down)", losing)
-        self.assertNotIn("--tone:var(--up)", losing)
+        gain, loss = view(quotes, 0), view(quotes, 0.001)
+        self.assertIn("--tone:var(--up)", gain)
+        self.assertIn("--tone:var(--down)", loss)
+        self.assertNotIn("--tone:var(--up)", loss)
+        self.assertIn("every one loses money right now", loss)
+        self.assertIn('<dt>Loss</dt><dd><span class="down">', loss)
+
+    def test_a_quiet_market_shows_its_loss(self):
+        # Tick 14 is between two gaps: nothing pays, even without a fee.
+        quotes = make_forex(14)
+        self.assertEqual(find_arbitrage(build_edges(quotes)), [])
+        screen = live_page("forex", [quotes], 0)
+        self.assertIn('<dt>Loop Loss</dt><dd><span class="down">$', screen)
+        self.assertIn("--tone:var(--down)", screen)
 
     def test_no_loop_at_all(self):
         quotes = [{"base": "A", "quote": "B", "bid": 1, "ask": 1.1}]
-        self.assertIn("Nothing pays at these prices", view(quotes, 0))
+        self.assertIn("There are no loops in this market", view(quotes, 0))
 
     def test_loop_takes_the_first_seats(self):
         seats, total = choose_names(load_file("snapshot"), ["EUR", "BTC", "LTC"])

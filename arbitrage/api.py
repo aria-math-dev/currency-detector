@@ -9,6 +9,7 @@ POST /arbitrage    {"quotes": [{"base","quote","bid","ask"}], "fee": 0.001}
 """
 
 import json
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -18,16 +19,29 @@ from arbitrage.graph import build_edges
 from arbitrage.page import (PAGE_END, error_page, get_moments, live_page, live_update,
                             middle_price, page_start)
 from arbitrage.rates import RatesUnavailable, add_day_prices, add_history, get_quotes
+from arbitrage.stream import PriceStream
 
 DEFAULT_FEE = 0.001          # 0.1% per trade
 MAX_BODY_BYTES = 200_000
 MAX_QUOTES = 500
-STREAM_SECONDS = 2
-STREAM_UPDATES = 100
+STREAM_SECONDS = 1
+STREAM_UPDATES = 180
+
+prices = {"stream": None, "lock": threading.Lock()}
+
+
+def price_stream():
+    """The one connection to Binance, opened when somebody first looks at live prices."""
+    with prices["lock"]:
+        if prices["stream"] is None:
+            prices["stream"] = PriceStream().start()
+        return prices["stream"]
 
 
 def live_quotes():
-    quotes = add_history(add_day_prices(get_quotes("binance")))
+    # While the stream is connecting or down, ask for the prices the ordinary way.
+    quotes = price_stream().quotes() or get_quotes("binance")
+    add_history(add_day_prices(quotes))
     if not quotes:
         raise RatesUnavailable("Binance sent no prices")
     return quotes
@@ -51,7 +65,7 @@ class Handler(BaseHTTPRequestHandler):
         source = query.get("source", "sample")
 
         if url.path == "/":
-            self.answer_page(query.get("source", "forex"), query.get("fee", "0"), "pause" in query)
+            self.answer_page(query.get("source", "forex"), query.get("fee", "0.0002"), "pause" in query)
         elif url.path == "/health":
             self.answer(lambda: {"status": "ok"})
         elif url.path == "/rates":
@@ -107,7 +121,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(page_start().encode())
             seats = None
             for count in range(STREAM_UPDATES):
-                html, seats = live_update(count, quotes, fee, seats)
+                html, seats = live_update(count, quotes, fee, seats, price_stream().speed())
                 self.wfile.write(html.encode())
                 self.wfile.flush()
                 time.sleep(STREAM_SECONDS)

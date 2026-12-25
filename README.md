@@ -19,6 +19,7 @@ python main.py build                         # optional: compile the C++ engine 
 python main.py serve                         # trading screen and REST API on http://127.0.0.1:8000
 python main.py scan --source binance         # one live scan (also: forex, snapshot, sample)
 python main.py scan --source binance --depth # use deeper order book prices too
+python main.py watch --fee 0.0002 --minutes 5 # time every gap, price by price (needs build)
 python main.py log --days 7 --every 5        # record live prices
 python main.py study                         # turn the recording into results on the screen
 python benchmark.py                          # speed measurements (needs g++)
@@ -70,7 +71,11 @@ A new price can only change loops that use that trade. So `cpp/engine.h` lists e
 
 The times include about 22 ns for reading the clock. Listing the loops takes 0.3 ms, once.
 
-In the app, searching and ranking one full set of prices takes 0.05 ms with the engine and 7.9 ms in Python. The limit is now the network: prices are fetched every 2 seconds, so using this speed for real would need a streaming price feed.
+In the app, searching and ranking one full set of prices takes 0.05 ms with the engine and 7.9 ms in Python. ## Streaming prices
+
+`arbitrage/stream.py` keeps one WebSocket open to Binance, which pushes every price change for all 97 pairs. It is a small client written with the standard library, and it reconnects by itself. The live screen reads from it and redraws every second.
+
+`python main.py watch` gives each price straight to the engine and times how long loops stay open, in milliseconds. A gap only counts towards the length statistics if it was seen from start to finish.
 
 **Checked by:** brute force on 500 random markets for Python, Bellman-Ford in C++ against Python on 500, and the engine against Python on 300 markets and 400 single prices. Every push also runs a live test against Binance.
 
@@ -87,7 +92,7 @@ Bad input returns 400. If Binance cannot be reached, 502.
 
 ## Limits
 
-- The demo opens on simulated forex, including the rupee, with planted loops and pretend money. Binance has no USD/INR pair, so INR appears only there. Real prices need `python main.py serve`.
+- The demo opens on simulated forex, including the rupee, with planted loops and pretend money. It starts from real European Central Bank rates of 24 December 2026; every price after that is made up. Binance has no USD/INR pair, so INR appears only there. Real prices need `python main.py serve`.
 - Prices are already a little old when they arrive, and can move between trades.
 - Exchange minimum order sizes are not checked.
 - It detects. It does not trade.

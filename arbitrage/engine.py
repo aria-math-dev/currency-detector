@@ -46,8 +46,9 @@ def load():
             ("engine_new", handle, [whole, whole, numbers, numbers]),
             ("engine_free", None, [handle]),
             ("engine_set", None, [handle, whole, decimals]),
-            ("engine_best", whole, [handle, whole, decimal, numbers, numbers]),
+            ("engine_best", whole, [handle, whole, whole, decimal, numbers, numbers]),
             ("engine_break_even", decimal, [handle]),
+            ("engine_weight", decimal, [handle, whole, numbers]),
             ("engine_tick", whole, [handle, whole, decimal, decimals, numbers])]:
         function = getattr(library, name)
         function.restype, function.argtypes = result, takes
@@ -80,15 +81,19 @@ class Engine:
     def set(self, rates):
         library.engine_set(self.handle, self.count, (ctypes.c_double * self.count)(*rates))
 
-    def best(self, want, cost=0.0):
-        """The best loops that pay, as lists of trade numbers."""
+    def best(self, want, shortest=1, limit=-detector.EPSILON):
+        """The best loops, as lists of trade numbers. By default only those that pay."""
         trades = (ctypes.c_int * (MAX_TRADES * want))()
         lengths = (ctypes.c_int * want)()
-        found = library.engine_best(self.handle, want, cost, trades, lengths)
+        found = library.engine_best(self.handle, want, shortest, limit, trades, lengths)
         return [trades[MAX_TRADES * i:MAX_TRADES * i + lengths[i]] for i in range(found)]
 
     def break_even(self):
         return library.engine_break_even(self.handle)
+
+    def weight(self, trades):
+        """Sum of the weights of these trades. Below zero means they pay."""
+        return library.engine_weight(self.handle, len(trades), (ctypes.c_int * len(trades))(*trades))
 
     def tick(self, trade, rate):
         """One new rate: (weight of the best loop using this trade, its trade numbers)."""
@@ -136,15 +141,16 @@ def break_even_fee(edges_without_fee):
     return prepare(edges_without_fee)[0].break_even()
 
 
-def closest_loop(edges_without_fee, fee):
-    """Of the loops that pay without a fee, the path that loses least with it, or None."""
-    cost = -math.log(1 - fee)
-    if library is not None and edges_without_fee:
-        engine, chosen = prepare(edges_without_fee)
-        loops = [[chosen[i] for i in loop] for loop in engine.best(1, cost)]
+def rank_loops(edges, want=8):
+    """The best loops of 3 or 4 trades, whether they pay or lose money.
+
+    Loops of 2 trades are left out: buying and selling the same pair only ever
+    loses the spread.
+    """
+    if library is not None and edges:
+        engine, chosen = prepare(edges)
+        loops = [[chosen[i] for i in loop] for loop in engine.best(want, 3, math.inf)]
     else:
-        loops = sorted(detector.all_profitable_loops(edges_without_fee),
-                       key=lambda loop: sum(edge.weight + cost for edge in loop))
-    if not loops:
-        return None
-    return [loops[0][0].source] + [edge.target for edge in loops[0]]
+        loops = [loop for loop in detector.all_profitable_loops(edges, lowest=0) if len(loop) >= 3]
+        loops.sort(key=lambda loop: sum(edge.weight for edge in loop))
+    return [detector.describe_loop(loop) for loop in loops[:want]]

@@ -13,7 +13,7 @@ import math
 from html import escape
 
 from arbitrage.detector import reprice
-from arbitrage.engine import break_even_fee, closest_loop, find_arbitrage
+from arbitrage.engine import break_even_fee, rank_loops
 from arbitrage.graph import build_edges
 from arbitrage.rates import get_quotes
 from arbitrage.simulate import MOMENTS, SERIES, STEPS, make_forex
@@ -81,7 +81,7 @@ main{display:grid;gap:8px}.charts{display:grid;grid-template-columns:1fr 1fr;gap
 .status{display:flex;align-items:center;gap:6px;padding:7px 12px;border-bottom:1px solid var(--line);font-size:17px}
 .status>:first-child{flex:1}.status>:not(:first-child){flex:none}.status dl{display:flex;flex-wrap:wrap;margin:0}.status dl div{display:flex;gap:6px;line-height:1.2;margin-block:4px}.status dl div+div{border-left:1px solid #5a606d;padding-left:13px;margin-left:13px}
 dt{color:#b9bdc7}dt::after{content:":"}dd{margin:0;font-weight:700}
-.fee summary,.hold{display:flex;align-items:center;cursor:pointer;height:32px;padding:0 14px;border-radius:4px;background:#343a48;font-size:15px}.hold.on{color:var(--up)}
+.fee summary,.hold{display:flex;align-items:center;cursor:pointer;height:32px;padding:0 14px;border-radius:4px;background:#343a48;font-size:15px}.hold.on{color:var(--up)}.speed{color:var(--soft);font-size:14px;margin-right:4px}
 .graph{background:linear-gradient(#262b35 1px,transparent 1px) 0 0/100% 98px,linear-gradient(90deg,#262b35 1px,transparent 1px) 60px 0/166px 100%}
 .graph svg{display:block;width:100%;max-width:980px;margin:auto}.graph text{text-anchor:middle;fill:var(--ink)}
 .graph .thin{fill:#c0c4cd;font-size:14.5px;paint-order:stroke;stroke:var(--panel);stroke-width:4px}.graph .rate{font-size:16.5px}.graph .name{font-size:19px}
@@ -105,7 +105,7 @@ FADES = ('<svg width="0" height="0" style="position:absolute" aria-hidden="true"
 
 ICONS = [("graph", "Graph", "M3 17v-4M7 17v-7M11 17V7M15 17V4M2 8L9 3M17 17H1"),
          ("charts", "Charts", "M2 14L7 9L10 12L17 4M12 4h5v5M1 18h18"),
-         ("loops", "Loops that pay", "M10 2L18 6L10 10L2 6ZM2 10L10 14L18 10M2 14L10 18L18 14"),
+         ("loops", "Best loops", "M10 2L18 6L10 10L2 6ZM2 10L10 14L18 10M2 14L10 18L18 14"),
          ("fees", "Profit against fee", "M4 16V9M8 16V4M12 16v-9M16 16v-5M1 18.5h18"),
          ("desk", "Fee setting", "M10 7a3 3 0 1 0 0 6a3 3 0 1 0 0-6M10 1.5v3M10 15.5v3M1.5 10h3M15.5 10h3M4 4l2 2M14 14l2 2M16 4l-2 2M6 14l-2 2")]
 
@@ -263,8 +263,9 @@ def draw_side(moments, answers, view_id):
     profits = []
     for answer in answers:
         rows = "".join(f'<tr><td class="way">{escape(" > ".join(loop["path"]))}'
-                       f'<td class="up">{percent(loop["profit_percent"], 3)}' for loop in answer.loops)
-        rows = rows or '<tr><td class="way">No loop pays right now<td>'
+                       f'<td class="{colour(loop["profit_percent"])}">{percent(loop["profit_percent"], 3)}'
+                       for loop in answer.ranked)
+        rows = rows or '<tr><td class="way">No loops in this market<td>'
         profits.append(f'<table class="loss"><tr><th>Loop<th>Profit{rows}</table>')
     tabs = "".join(f'<label for="tab{i}">{name}</label>'
                    for i, name in enumerate(("Markets", "P&amp;L", "Watchlist")))
@@ -341,11 +342,12 @@ def draw_market_chart(quotes):
 
 def draw_fee_chart(path, quotes, limit):
     if path is None:
-        return '<section class="chart"><h2>No loop pays, even without a fee</h2></section>'
-    fees = [limit * 2 * step / 40 for step in range(41)]
+        return '<section class="chart"><h2>No loops in this market</h2></section>'
+    span = limit * 2 or 0.0004   # with nothing to lose, show fees up to 0.04%
+    fees = [span * step / 40 for step in range(41)]
     # Rounded, and + 0.0 turns -0.0 into 0.0, so the break-even bar never flips its sign.
     values = [round(reprice(path, build_edges(quotes, fee)), 9) + 0.0 for fee in fees]
-    return draw_chart(f"Loop profit, fee 0 to {number(fees[-1] * 100, 3)}%", values,
+    return draw_chart(f"Loop profit or loss, fee 0 to {number(fees[-1] * 100, 3)}%", values,
                       [f"Fee {number(fee * 100, 3)}%:" for fee in fees], 4)
 
 
@@ -621,47 +623,49 @@ def draw_graph(shapes, moments, answers, fee):
 
 # ---------- one complete view
 
-def status_numbers(source, loops, path, edges, limit):
-    if loops:
-        best = loops[0]
-        gain = f'<span class="up">{percent(best["profit_percent"])}</span>'
-        if source == "forex" and best["currency"] == "USD":
-            used = min(PAPER_EQUITY, best["max_start"])
-            numbers = [("Paper Equity", f"${PAPER_EQUITY:,}"),
-                       ("Loop Profit", f"${used * best['profit_percent'] / 100:,.2f}"), ("Best Loop", gain)]
-        else:
-            numbers = [("Best Loop", gain)]
-            if best["max_start"] is not None:
-                money = escape(best["currency"])
-                numbers += [("Profit", f"{number(best['max_profit'], 3)} {money}"),
-                            ("Most In", f"{number(best['max_start'])} {money}")]
-    elif path:
-        numbers = [("Closest Loop", f'<span class="down">{percent(reprice(path, edges))}</span>')]
-        if source == "forex":
-            numbers.insert(0, ("Paper Equity", f"${PAPER_EQUITY:,}"))
-    else:
+def status_numbers(source, answer):
+    if not answer.ranked:
         numbers = [("Best Loop", "none")]
+    else:
+        best = answer.ranked[0]
+        gain = best["profit_percent"]
+        tone = colour(gain)
+        word = "Profit" if gain > 0 else "Loss"
+        numbers = [("Best Loop", f'<span class="{tone}">{percent(gain)}</span>')]
         if source == "forex":
-            numbers.insert(0, ("Paper Equity", f"${PAPER_EQUITY:,}"))
-    numbers.append(("Break-even", number(limit * 100, 3) + "%"))
+            # What the pretend account would make, limited by the order sizes.
+            dollars = {edge.source: edge.rate for edge in answer.edges if edge.target == "USD"}
+            used = min(PAPER_EQUITY, best["max_start"] * dollars.get(best["currency"], 1))
+            numbers = [("Paper Equity", f"${PAPER_EQUITY:,}"),
+                       (f"Loop {word}", f'<span class="{tone}">${abs(used * gain / 100):,.2f}</span>')] + numbers
+        elif best["max_start"] is not None:
+            money = escape(best["currency"])
+            numbers += [(word, f'<span class="{tone}">{number(abs(best["max_profit"]), 3)} {money}</span>'),
+                        ("Most In", f"{number(best['max_start'])} {money}")]
+    numbers.append(("Break-even", number(answer.limit * 100, 3) + "%"))
     return "".join(f"<div><dt>{name}</dt><dd>{value}</dd></div>" for name, value in numbers)
 
 
-def draw_loops(loops, path):
-    if not loops:
-        if path is None:
-            return '<p class="note">Nothing pays at these prices.</p>'
-        return (f'<p class="note">Nothing pays at this fee. The loop in red, {escape(" > ".join(path))}, '
-                f"comes closest among those that pay without a fee.</p>")
+def draw_loops(ranked):
+    if not ranked:
+        return '<p class="note">There are no loops in this market.</p>'
     rows = ""
-    for loop in loops:
-        put_in = profit = "not known"
+    for loop in ranked:
+        tone = colour(loop["profit_percent"])
+        put_in = result = "not known"
         if loop["max_start"] is not None:
             put_in = f"{number(loop['max_start'])} {escape(loop['currency'])}"
-            profit = f"{number(loop['max_profit'], 3)} {escape(loop['currency'])}"
+            result = f"{number(loop['max_profit'], 3)} {escape(loop['currency'])}".replace("-", "\u2212")
         rows += (f"<tr><td>{escape(' > '.join(loop['path']))}"
-                 f'<td class="up">{percent(loop["profit_percent"])}<td>{put_in}<td>{profit}')
-    return f"<h2>Loops that pay</h2><table><tr><th>Trades<th>Profit<th>Most in<th>Profit on that{rows}</table>"
+                 f'<td class="{tone}">{percent(loop["profit_percent"])}<td>{put_in}<td class="{tone}">{result}')
+    paying = sum(loop["profit_percent"] > 0 for loop in ranked)
+    if paying == 0:
+        title = "Best loops: every one loses money right now"
+    elif paying == len(ranked):
+        title = "Best loops: all of these pay right now"
+    else:
+        title = f"Best loops: {paying} of these {len(ranked)} pay right now"
+    return f"<h2>{title}</h2><table><tr><th>Trades<th>Profit or loss<th>Most in<th>Result{rows}</table>"
 
 
 def draw_proof(path, edges):
@@ -725,14 +729,12 @@ class Answer:
     def __init__(self, quotes, fee):
         without_fee = build_edges(quotes)
         self.edges = build_edges(quotes, fee)
-        self.loops = find_arbitrage(self.edges)
         self.limit = break_even_fee(without_fee)
-        # If nothing pays at this fee, use the closest fee-free loop, drawn in red.
+        # The best loops, paying or not, so a losing market shows its loss.
+        self.ranked = rank_loops(self.edges)
         self.path = None
-        if self.loops:
-            self.path = self.loops[0]["path"]
-        elif self.limit > 0:
-            self.path = closest_loop(without_fee, fee)
+        if self.ranked:
+            self.path = self.ranked[0]["path"]
 
 
 def draw_view(source, moments, fee, view_id, menu, controls, seats=None):
@@ -751,9 +753,9 @@ def draw_view(source, moments, fee, view_id, menu, controls, seats=None):
     else:
         charts = draw_market_chart(quotes) + fees
         fees = ""
-    status = turns([f"<dl>{status_numbers(source, answer.loops, answer.path, answer.edges, answer.limit)}</dl>"
+    status = turns([f"<dl>{status_numbers(source, answer)}</dl>"
                     for answer in answers])
-    loops = turns([draw_loops(answer.loops, answer.path) for answer in answers])
+    loops = turns([draw_loops(answer.ranked) for answer in answers])
     proof = turns([draw_proof(answer.path, answer.edges) or "<section></section>" for answer in answers])
     study = "" if source in ("forex", "sample") else draw_study(load_study())
     shapes_used = shapes.draw()
@@ -804,11 +806,12 @@ def get_moments(source):
 
 def saved_page():
     """All views in one file. Radio buttons and CSS choose which one is visible."""
+    starts = {"forex": 0.0002, "snapshot": 0}   # the fee each market opens with
     plan = [("forex", (0, 0.0002, 0.001)), ("snapshot", (0, 0.00001, 0.001))]
     views = [(source, fee) for source, fees in plan for fee in fees]
     radios = body = rules = ""
     for i, (source, fee) in enumerate(views):
-        checked = " checked" if i == 0 else ""
+        checked = " checked" if (source, fee) == ("forex", starts["forex"]) else ""
         radios += (f'<input type="radio" name="view" id="v{i}"{checked} '
                    f'aria-label="{SOURCES[source][0]}, {fee_name(fee)}">')
         rules += f"#v{i}:checked~#view{i}{{display:grid}}"
@@ -816,7 +819,7 @@ def saved_page():
         for k, (other_source, other_fee) in enumerate(views):
             if other_source == source:
                 fees += f'<label class="pick{" on" if k == i else ""}" for="v{k}">{fee_name(other_fee)}</label>'
-            if other_fee == 0:
+            if other_fee == starts[other_source]:
                 on = " on" if other_source == source else ""
                 sources += f'<label class="pick{on}" for="v{k}">{SOURCES[other_source][0]}</label>'
         view, _ = draw_view(source, get_moments(source), fee, i, source_menu(source, sources),
@@ -849,7 +852,7 @@ def live_page(source, moments, fee):
     return f'{page_start()}<div class="view" id="view0">{view}</div>{PAGE_END}'
 
 
-def live_update(count, quotes, fee, seats):
+def live_update(count, quotes, fee, seats, speed=0):
     """The next screen of a page that is still loading. It hides the one before.
 
     Returns the HTML and who sits where, so the circle keeps its order.
@@ -858,6 +861,8 @@ def live_update(count, quotes, fee, seats):
     choices = "".join(f'<a class="hold{" on" if choice == fee else ""}" href="/?source=binance&amp;fee={choice:g}">'
                       f"{fee_name(choice)}</a>" for choice in (0, 0.0002, 0.001))
     choices += f'<a class="hold" href="/?source=binance&amp;fee={fee:g}&amp;pause=1">Pause</a>'
+    if speed:
+        choices = f'<span class="speed">{speed:,.0f} prices/s</span>{choices}'
     menu = '<a class="menu" href="/"><span class="burger"></span>Live Binance prices</a>'
     view, seats = draw_view("binance", [quotes], fee, count, menu, choices, seats)
     hide = f"<style>#view{count - 1}{{display:none}}</style>" if count else ""
