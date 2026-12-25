@@ -1,5 +1,8 @@
-// Lets Python call the engine. Built by: python main.py build
+// Lets Python call the C++ code. Built by: python main.py build
+#include <memory>
+
 #include "engine.h"
+#include "search.h"
 
 #ifdef _WIN32
 #define EXPORT extern "C" __declspec(dllexport)
@@ -7,81 +10,76 @@
 #define EXPORT extern "C"
 #endif
 
-// Returns null if the market is too large.
-EXPORT void* engine_new(int nodeCount, int tradeCount, const int* source, const int* target) {
-    try {
-        return new LoopEngine(nodeCount, std::vector<int>(source, source + tradeCount),
-                              std::vector<int>(target, target + tradeCount));
-    } catch (const std::exception&) {
-        return nullptr;
-    }
+struct Market {
+    int nodeCount;
+    std::vector<int> source, target;
+    std::vector<double> weight;
+    std::unique_ptr<LoopEngine> engine;   // only after market_listen
+};
+
+EXPORT void* market_new(int nodeCount, int tradeCount, const int* source, const int* target) {
+    return new Market{nodeCount, std::vector<int>(source, source + tradeCount),
+                      std::vector<int>(target, target + tradeCount), std::vector<double>(tradeCount), nullptr};
 }
 
-EXPORT void engine_free(void* engine) { delete (LoopEngine*)engine; }
+EXPORT void market_free(void* market) { delete (Market*)market; }
 
-EXPORT void engine_set(void* engine, int tradeCount, const double* rates) {
-    for (int i = 0; i < tradeCount; i++) {
-        ((LoopEngine*)engine)->setRate(i, rates[i]);
-    }
-}
-
-static int copyLoop(const Loop& loop, int* trades) {
-    for (int i = 0; i < loop.length; i++) {
-        trades[i] = loop.trades[i];
-    }
-    return loop.length;
-}
-
-// Writes the best `want` loops, best first: 4 places per loop in `trades` and
-// its number of trades in `lengths`. Returns how many were written.
-// Only loops of at least `shortest` trades whose weight is below `limit` count.
-EXPORT int engine_best(void* handle, int want, int shortest, double limit, int* trades, int* lengths) {
-    LoopEngine* engine = (LoopEngine*)handle;
-    std::vector<std::pair<double, int>> chosen;
-    const std::vector<Loop>& loops = engine->loops();
-    for (int id = 0; id < (int)loops.size(); id++) {
-        double weight = engine->weightOf(loops[id]);
-        if (weight < limit && loops[id].length >= shortest) {
-            chosen.push_back({weight, id});
+EXPORT void market_set(void* handle, const double* rates) {
+    Market* market = (Market*)handle;
+    for (int i = 0; i < (int)market->weight.size(); i++) {
+        market->weight[i] = -std::log(rates[i]);
+        if (market->engine) {
+            market->engine->setRate(i, rates[i]);
         }
     }
-    int found = std::min(want, (int)chosen.size());
-    std::partial_sort(chosen.begin(), chosen.begin() + found, chosen.end());
-    for (int i = 0; i < found; i++) {
-        lengths[i] = copyLoop(loops[chosen[i].second], trades + MAX_TRADES * i);
-    }
-    return found;
 }
 
-// Highest fee per trade at which some loop still breaks even, 0 if none pays.
-EXPORT double engine_break_even(void* handle) {
-    LoopEngine* engine = (LoopEngine*)handle;
-    double best = 0;
-    for (const Loop& loop : engine->loops()) {
-        // n trades survive while weight - n * log(1 - fee) <= 0
-        best = std::max(best, 1 - std::exp(engine->weightOf(loop) / loop.length));
+// The best `want` loops, best first. Loop i has lengths[i] trades, which start
+// at trades[i * nodeCount]. Returns how many there are. Every loop of up to
+// `finished` trades was considered.
+EXPORT int market_search(void* handle, int want, int shortest, double limit, long long steps, double* weights,
+                         int* trades, int* lengths, int* finished) {
+    Market* market = (Market*)handle;
+    LoopSearch search(market->nodeCount, market->source, market->target, market->weight);
+    const std::vector<FoundLoop>& found = search.run(want, shortest, limit, steps);
+    for (int i = 0; i < (int)found.size(); i++) {
+        weights[i] = found[i].weight;
+        lengths[i] = (int)found[i].trades.size();
+        std::copy(found[i].trades.begin(), found[i].trades.end(), trades + i * market->nodeCount);
     }
-    return best;
+    *finished = search.finished();
+    return (int)found.size();
 }
 
-// Sum of the weights of any list of trades.
-EXPORT double engine_weight(void* handle, int length, const int* trades) {
-    Loop loop;
-    loop.length = length;
-    const uint16_t empty = ((LoopEngine*)handle)->emptyTrade();
-    for (int i = 0; i < MAX_TRADES; i++) {
-        loop.trades[i] = i < length ? (uint16_t)trades[i] : empty;
-    }
-    return ((LoopEngine*)handle)->weightOf(loop);
+EXPORT double market_lowest_average(void* handle) {
+    Market* market = (Market*)handle;
+    return lowestAverageWeight(market->nodeCount, market->source, market->target, market->weight);
 }
 
-// One new rate. Writes the best loop using that trade and returns its length.
-EXPORT int engine_tick(void* handle, int trade, double rate, double* weight, int* trades) {
-    LoopEngine* engine = (LoopEngine*)handle;
-    TickResult result = engine->onTick(trade, rate);
+// Get ready for market_tick. Returns 0 if there are too many loops to list.
+EXPORT int market_listen(void* handle) {
+    Market* market = (Market*)handle;
+    try {
+        market->engine.reset(new LoopEngine(market->nodeCount, market->source, market->target));
+    } catch (const std::exception&) {
+        return 0;
+    }
+    for (int i = 0; i < (int)market->weight.size(); i++) {
+        market->engine->setRate(i, std::exp(-market->weight[i]));
+    }
+    return 1;
+}
+
+// One new rate. Writes the best loop of up to 4 trades that uses it, and returns its length.
+EXPORT int market_tick(void* handle, int trade, double rate, double* weight, int* trades) {
+    Market* market = (Market*)handle;
+    market->weight[trade] = -std::log(rate);
+    TickResult result = market->engine->onTick(trade, rate);
     *weight = result.weight;
     if (result.loop == -1) {
         return 0;
     }
-    return copyLoop(engine->loops()[result.loop], trades);
+    const Loop& loop = market->engine->loops()[result.loop];
+    std::copy(loop.trades, loop.trades + loop.length, trades);
+    return loop.length;
 }

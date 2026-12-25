@@ -1,14 +1,11 @@
-"""Finds profitable loops.
+"""Bellman-Ford: is there any profitable loop?
 
-1. Bellman-Ford answers "is there any profitable loop?" quickly.
-2. Only if the answer is yes, a full search finds the most profitable one.
+It answers yes or no for loops of every length, and gives the first loop it
+meets. search.py finds the best ones.
 """
 
 # Ignore improvements this small: they are float rounding, not profit.
 EPSILON = 1e-12
-
-# Every extra trade adds a fee and more risk, so longer loops are not searched.
-MAX_TRADES = 4
 
 
 def find_negative_cycle(edges):
@@ -72,43 +69,6 @@ def trace_cycle(edge_into):
     return None
 
 
-def all_profitable_loops(edges, max_trades=MAX_TRADES, lowest=1 + EPSILON):
-    """Try every loop of up to max_trades trades and keep the profitable ones.
-
-    lowest is what 1 must at least turn into. With 0, losing loops are kept too.
-    """
-    # With several edges for the same trade, only the best rate matters.
-    best_edge = {}
-    order = {}
-    for edge in edges:
-        order.setdefault(edge.source, len(order))
-        order.setdefault(edge.target, len(order))
-        trade = (edge.source, edge.target)
-        if trade not in best_edge or edge.rate > best_edge[trade].rate:
-            best_edge[trade] = edge
-    leaving = {node: [] for node in order}
-    for edge in best_edge.values():
-        leaving[edge.source].append(edge)
-
-    loops = []
-
-    def extend(start, node, amount, path):
-        for edge in leaving[node]:
-            new_amount = amount * edge.rate
-            if edge.target == start:
-                if new_amount > lowest:
-                    loops.append(path + [edge])
-            # Only visit nodes listed after start, so each loop is found once
-            # and not again from each of its other currencies.
-            elif len(path) + 1 < max_trades and order[edge.target] > order[start]:
-                if all(used.target != edge.target for used in path):
-                    extend(start, edge.target, new_amount, path + [edge])
-
-    for node in order:
-        extend(node, node, 1.0, [])
-    return loops
-
-
 def describe_loop(cycle):
     """Multiply the real rates (not the logs) and report the result.
 
@@ -140,34 +100,6 @@ def describe_loop(cycle):
         loop["max_profit"] = max_start * (amount - 1)
         loop["limited_by"] = limited_by
     return loop
-
-
-def find_arbitrage(edges, max_loops=5):
-    """Return the max_loops most profitable loops, best first."""
-    cycle = find_negative_cycle(edges)
-    if cycle is None:
-        return []
-    cycles = all_profitable_loops(edges)
-    if not cycles:
-        cycles = [cycle]   # the only profitable loops are longer than MAX_TRADES
-    loops = [describe_loop(cycle) for cycle in cycles]
-    loops.sort(key=lambda loop: loop["profit_percent"], reverse=True)
-    return loops[:max_loops]
-
-
-def break_even_fee(edges_without_fee):
-    """Highest fee per trade (a fraction) at which some loop still breaks even.
-
-    A loop of n trades that multiplies money by g survives while
-    g * (1 - fee)^n >= 1. Returns 0 when there is no loop even without fees.
-    """
-    if find_negative_cycle(edges_without_fee) is None:
-        return 0.0
-    best = 0.0
-    for cycle in all_profitable_loops(edges_without_fee):
-        gain = 1 + describe_loop(cycle)["profit_percent"] / 100
-        best = max(best, 1 - gain ** (-1 / len(cycle)))
-    return best
 
 
 def reprice(path, edges):

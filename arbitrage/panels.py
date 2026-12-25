@@ -214,7 +214,7 @@ def status_numbers(source, answer):
     return "".join(f"<div><dt>{name}</dt><dd>{value}</dd></div>" for name, value in numbers)
 
 
-def draw_loops(ranked):
+def draw_loops(ranked, finished, currencies):
     if not ranked:
         return '<p class="note">There are no loops in this market.</p>'
     rows = ""
@@ -233,6 +233,8 @@ def draw_loops(ranked):
         title = "Best loops: all of these pay right now"
     else:
         title = f"Best loops: {paying} of these {len(ranked)} pay right now"
+    if finished < currencies:
+        title += f" (of loops with up to {finished} trades)"
     return f"<h2>{title}</h2><table><tr><th>Trades<th>Profit or loss<th>Most in<th>Result{rows}</table>"
 
 
@@ -243,7 +245,7 @@ def draw_verdict(cycle):
     path = [cycle[0].source] + [edge.target for edge in cycle]
     gain = percent((math.exp(-sum(edge.weight for edge in cycle)) - 1) * 100)
     return (f"at least one loop pays. It stops at the first one it meets, "
-            f"{escape(' > '.join(path))} ({gain}); the table above ranks those of up to 4 trades")
+            f"{escape(' > '.join(path))} ({gain}); the table above has the best ones")
 
 
 def draw_proof(path, edges, cycle):

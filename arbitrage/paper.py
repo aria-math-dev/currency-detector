@@ -1,7 +1,11 @@
 """Pretend trades: what a loop would really have paid.
 
-A gap on the screen is not money yet. Orders arrive late, the exchange rounds
-sizes down to fixed steps, and it refuses orders below a minimum.
+A gap on the screen is not money yet. Each trade needs what the one before it
+brought in, so they go out one at a time, and every order arrives late. An order
+has a price limit: if the price got worse meanwhile, it does not fill. Then we
+are stuck halfway, holding a currency we never wanted, and must sell it at
+whatever it is worth now. The exchange also rounds sizes down to fixed steps
+and refuses orders below a minimum.
 """
 
 import json
@@ -14,8 +18,11 @@ from arbitrage.rates import RatesUnavailable
 RULES_URL = "https://data-api.binance.vision/api/v3/exchangeInfo?symbols="
 NO_RULES = {"step": 0, "min_size": 0, "min_value": 0}
 
-BUDGET = 1000                   # dollars at most in one pretend trade
-DELAYS = [0, 0.05, 0.2, 1]      # seconds between seeing a gap and trading
+BUDGET = 1000                   # dollars at most in one loop
+LEAST = 0.01                    # dollars a gap must promise before we trade it
+DELAYS = [0, 0.01, 0.05, 0.2]   # seconds each order needs to reach the exchange
+PATIENCE = 10                   # seconds before what is left unsold is counted at its price
+HOMES = ["USDT", "USDC", "FDUSD", "EUR", "BTC", "ETH", "BNB"]   # what we would hold between trades
 
 
 def parse_rules(symbols):
@@ -48,35 +55,33 @@ def round_down(size, step):
     return math.floor(size / step + 1e-9) * step   # 1e-9: 0.3 / 0.1 is 2.9999999999999996
 
 
-def run_loop(path, start, market, rules, fee):
-    """Trade start units through the loop at the prices in market, (base, quote) -> quote.
+def price_of(source, target, market):
+    """(price, size available, True if we sell the pair's base), or None if there is no such pair."""
+    if (source, target) in market:
+        quote = market[(source, target)]
+        return quote["bid"], quote["bid_size"], True
+    if (target, source) in market:
+        quote = market[(target, source)]
+        return quote["ask"], quote["ask_size"], False
+    return None
 
-    Returns the profit in the first currency, or None if an order is too small
-    for the exchange. What rounding or a small order book leaves behind is not
-    lost: it still counts for what it cost.
+
+def fill(source, target, amount, market, rules, fee, limit=None):
+    """One order: (source used, target received), or None if it is too small to be accepted.
+
+    limit is the worst price we accept. If the price is worse now, nothing fills.
     """
-    amount = start
-    growth = 1.0      # what 1 starting unit has become so far
-    leftover = 0.0    # in the first currency
-    for source, target in zip(path, path[1:]):
-        if (source, target) in market:
-            pair = (source, target)
-            quote, rule = market[pair], rules.get(pair, NO_RULES)
-            size = round_down(min(amount, quote["bid_size"]), rule["step"])
-            value = size * quote["bid"]
-            used, received, rate = size, value, quote["bid"]
-        else:
-            pair = (target, source)
-            quote, rule = market[pair], rules.get(pair, NO_RULES)
-            size = round_down(min(amount / quote["ask"], quote["ask_size"]), rule["step"])
-            value = size * quote["ask"]
-            used, received, rate = value, size, 1 / quote["ask"]
-        if size <= 0 or size < rule["min_size"] or value < rule["min_value"]:
-            return None
-        leftover += (amount - used) / growth
-        amount = received * (1 - fee)
-        growth *= rate * (1 - fee)
-    return amount + leftover - start
+    price, available, selling = price_of(source, target, market)
+    if limit is not None and (price < limit if selling else price > limit):
+        return 0.0, 0.0
+    rule = rules.get((source, target) if selling else (target, source), NO_RULES)
+    size = round_down(min(amount if selling else amount / price, available), rule["step"])
+    value = size * price
+    if size <= 0 or size < rule["min_size"] or value < rule["min_value"]:
+        return None
+    if selling:
+        return size, value * (1 - fee)
+    return value, size * (1 - fee)
 
 
 def dollars(name, market):
@@ -90,64 +95,183 @@ def dollars(name, market):
     return None
 
 
-def most_in(path, market, fee):
-    """The most the best prices accept at the start of the loop, and at most BUDGET dollars."""
+def start_at_home(path):
+    """Turn the loop so that it starts from a currency we would really be holding."""
+    names = path[:-1]
+    start = next((names.index(name) for name in HOMES if name in names), 0)
+    names = names[start:] + names[:start]
+    return names + names[:1]
+
+
+def most_in(path, market, fee, budget=BUDGET):
+    """The most that fits through every trade at the best prices, and at most budget dollars."""
     worth = dollars(path[0], market)
     if worth is None:
         return None
-    most = BUDGET / worth
-    growth = 1.0
+    most = budget / worth
+    growth = 1.0   # what 1 starting unit has become so far
     for source, target in zip(path, path[1:]):
-        if (source, target) in market:
-            quote = market[(source, target)]
-            most = min(most, quote["bid_size"] / growth)
-            growth *= quote["bid"] * (1 - fee)
-        else:
-            quote = market[(target, source)]
-            most = min(most, quote["ask_size"] * quote["ask"] / growth)
-            growth *= (1 - fee) / quote["ask"]
+        price, available, selling = price_of(source, target, market)
+        most = min(most, (available if selling else available * price) / growth)
+        growth *= (price if selling else 1 / price) * (1 - fee)
     return most
 
 
-class PaperTrader:
-    """Trades each new gap once per delay, all trades of the loop at the same moment."""
+class Trip:
+    """One pretend journey around a loop, one order at a time."""
 
-    def __init__(self, fee, rules=None):
+    def __init__(self, delay, path, start, now, market):
+        self.delay = delay
+        self.path = path
+        self.amount = start      # what we hold of the currency we are in now
+        self.limits = [price_of(source, target, market)[0] for source, target in zip(path, path[1:])]
+        self.leg = 0
+        self.cash = 0.0          # change of our starting currency
+        self.stuck = {}          # currency -> amount we must sell
+        self.sold_at = {}        # currency -> the quote we last sold it at
+        self.due = now + delay
+        self.deadline = now + delay * len(path) + PATIENCE
+        self.worth = dollars(path[0], market)
+        self.outcome = None      # "refused", "missed", "finished" or "broken"
+
+    def run(self, now, market, rules, fee):
+        """Do everything that is due. The prices in market did not change since the last call."""
+        while self.outcome is None and self.due <= now:
+            if self.leg < len(self.limits):
+                self.trade(market, rules, fee)
+                self.due += self.delay
+            elif self.go_home(market, rules, fee):
+                self.due += self.delay
+            else:
+                self.due += max(self.delay, 0.01)   # nobody wants more right now, so look again later
+
+    def trade(self, market, rules, fee):
+        source, target = self.path[self.leg], self.path[self.leg + 1]
+        result = fill(source, target, self.amount, market, rules, fee, self.limits[self.leg])
+        used, received = result or (0.0, 0.0)
+        if self.leg == 0:
+            if used == 0:
+                self.outcome = "refused" if result is None else "missed"   # nothing happened, nothing lost
+                return
+            self.cash = -used
+        elif self.amount - used > 1e-9 * self.amount:
+            self.stuck[source] = self.stuck.get(source, 0.0) + self.amount - used
+        self.amount = received
+        self.leg += 1
+        if self.leg == len(self.limits):
+            self.cash += received
+        elif received == 0:
+            self.leg = len(self.limits)   # the loop is broken
+        if self.leg == len(self.limits):
+            self.planned = self.dust_only(market, rules)
+
+    def dust_only(self, market, rules):
+        """True if all trades filled and only crumbs from rounding are left."""
+        ways = {name: self.way_home(name, market) for name in self.stuck}
+        return all(ways[name] and fill(name, ways[name], amount, market, rules, 0) is None
+                   for name, amount in self.stuck.items())
+
+    def way_home(self, name, market):
+        """The currency to sell name for: our own, or else one that can be sold for our own."""
+        home = self.path[0]
+        if price_of(name, home, market):
+            return home
+        return next((middle for middle in HOMES if middle != name and price_of(name, middle, market)
+                     and price_of(middle, home, market)), None)
+
+    def go_home(self, market, rules, fee):
+        """Sell what we are stuck with at today's price. Returns False if nothing could be sold."""
+        moved = False
+        for name, amount in list(self.stuck.items()):
+            target = self.way_home(name, market)
+            if target is None:
+                del self.stuck[name]   # no way to sell it, so count it as lost
+                moved = True
+                continue
+            quote = market.get((name, target)) or market[(target, name)]
+            if self.sold_at.get(name) is quote and self.due < self.deadline:
+                continue   # we already took all that this quote offered
+            result = fill(name, target, amount, market, rules, fee)
+            if result is None or self.due >= self.deadline:
+                # Too small to sell, or out of patience: count it at its price.
+                price, _, selling = price_of(name, target, market)
+                used, received = amount, amount * (price if selling else 1 / price) * (1 - fee)
+            else:
+                used, received = result
+            self.sold_at[name] = quote
+            del self.stuck[name]
+            if amount - used > 1e-9 * amount:
+                self.stuck[name] = amount - used
+            if target == self.path[0]:
+                self.cash += received
+            else:
+                self.stuck[target] = self.stuck.get(target, 0.0) + received
+            moved = True
+        if not self.stuck:
+            self.outcome = "finished" if self.planned else "broken"
+        return moved
+
+    def profit(self):
+        return self.cash * self.worth
+
+
+class PaperTrader:
+    """Sends one trip per delay around each gap that promises enough."""
+
+    def __init__(self, fee, rules=None, budget=BUDGET, least=LEAST):
         self.fee = fee
         self.rules = rules or {}
-        self.waiting = []                                # (when, delay, path, start)
-        self.results = {delay: [] for delay in DELAYS}   # dollars, or None if refused
+        self.budget = budget
+        self.least = least
+        self.open = False       # is there a gap worth trading right now?
+        self.opened = []        # dollars each such gap promised when it opened
+        self.trips = []
+        self.done = {delay: [] for delay in DELAYS}
 
-    def gap_opened(self, now, path, market):
-        start = most_in(path, market, self.fee)
-        if start is None:
+    def look(self, now, loops, market, tradable=True):
+        """loops: (weight, path) of loops that pay. Trade the one that promises the most dollars."""
+        best = (0.0, None, 0.0)
+        for weight, path in loops:
+            path = start_at_home(path)
+            start = most_in(path, market, self.fee, self.budget)
+            if start is not None:
+                best = max(best, (start * math.expm1(-weight) * dollars(path[0], market), path, start))
+        promise, path, start = best
+        if promise < self.least or path is None:
+            self.open = False
             return
-        self.waiting += [(now + delay, delay, path, start) for delay in DELAYS]
-        self.settle(now, market)
+        if not self.open and tradable:
+            self.opened.append(promise)
+            self.trips += [Trip(delay, path, start, now, market) for delay in DELAYS]
+            self.settle(now, market)
+        self.open = True
 
     def settle(self, now, market):
-        """Trade everything that is due, at the prices that are true right now."""
-        due = [order for order in self.waiting if order[0] <= now]
-        if not due:
+        """Carry out the orders that arrived by now, at the prices that were true until now."""
+        if not self.trips:
             return
-        self.waiting = [order for order in self.waiting if order[0] > now]
-        for _, delay, path, start in due:
-            profit = run_loop(path, start, market, self.rules, self.fee)
-            if profit is not None:
-                profit *= dollars(path[0], market)
-            self.results[delay].append(profit)
+        for trip in self.trips:
+            trip.run(now, market, self.rules, self.fee)
+            if trip.outcome:
+                self.done[trip.delay].append(trip)
+        self.trips = [trip for trip in self.trips if trip.outcome is None]
 
     def forget(self):
-        """The connection broke, so the prices these orders would get are unknown."""
-        self.waiting = []
+        """The connection broke, so nobody knows how these trips would have ended."""
+        self.trips = []
+        self.open = False
 
     def summary(self):
-        text = []
-        for delay, results in self.results.items():
-            if not results:
+        text = [f"Gaps worth at least ${self.least:g} (with at most ${self.budget:g}): {len(self.opened)}"]
+        if self.opened:
+            text[0] += f", promising ${sum(self.opened):.2f} in total and ${max(self.opened):.2f} at best"
+        for delay, trips in self.done.items():
+            if not trips:
                 continue
-            filled = [profit for profit in results if profit is not None]
-            text.append(f"Pretend trades {delay * 1000:.0f} ms after a gap opens: {len(results)} sent, "
-                        f"{len(results) - len(filled)} refused as too small, "
-                        f"{sum(profit > 0 for profit in filled)} made money, total {sum(filled):+.4f} dollars")
+            count = {name: sum(trip.outcome == name for trip in trips)
+                     for name in ("refused", "missed", "finished", "broken")}
+            text.append(f"Trading them, {delay * 1000:g} ms per order: {count['finished']} finished, "
+                        f"{count['broken']} broken off halfway, {count['missed']} missed, "
+                        f"{count['refused']} refused as too small, "
+                        f"result {sum(trip.profit() for trip in trips):+.4f} dollars")
         return text

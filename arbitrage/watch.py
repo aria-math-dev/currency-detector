@@ -12,21 +12,23 @@ from collections import deque
 from datetime import datetime, timezone
 from statistics import median
 
-from arbitrage.engine import Engine
-from arbitrage.paper import PaperTrader
+from arbitrage.engine import Market
+from arbitrage.paper import BUDGET, LEAST, PaperTrader
 
 COLUMNS = ["opened_utc", "seconds", "best_percent", "path", "fee", "seen_to_close"]
-SMALLEST_GAIN = 1e-12
+LOOPS = 10       # how many of the best loops to compare in dollars
 LOOK_EVERY = 5   # seconds, the same as python main.py log --every 5
 
 
 class Watcher:
-    def __init__(self, fee, on_gap, rules=None, keep_prices=False):
+    def __init__(self, fee, on_gap, rules=None, budget=BUDGET, least=LEAST,
+                 keep_prices=False):
         if not 0 <= fee < 1:
             raise ValueError("fee must be at least 0 and less than 1")
         self.fee = fee
         self.on_gap = on_gap         # called with a row when a gap ends
-        self.engine = None
+        self.engine = None           # the C++ code, with the newest rates
+        self.fast = False
         self.trades = []
         self.gap = None              # the gap that is open now
         self.prices = 0
@@ -34,7 +36,7 @@ class Watcher:
         self.open_seconds = 0
         self.watched_seconds = 0
         self.since = None
-        self.trader = PaperTrader(fee, rules)
+        self.trader = PaperTrader(fee, rules, budget, least)
         self.market = {}             # (base, quote) -> newest quote
         # How often a loop pays if you only look now and then, to compare with the log.
         self.next_look = 0
@@ -42,7 +44,8 @@ class Watcher:
         self.looks_open = 0
         self.first_rates = []
         self.kept = [] if keep_prices else None   # (place, sell, buy), for cpp/latency.cpp
-        self.times = deque(maxlen=200_000)   # nanoseconds from price to answer
+        self.first_times = deque(maxlen=200_000)   # nanoseconds until the best loop of up to 4 trades
+        self.times = deque(maxlen=200_000)         # nanoseconds until the best loops of any length
 
     def reset(self, quotes):
         """A new connection: load every price and start again."""
@@ -56,13 +59,14 @@ class Watcher:
         for quote in quotes:
             self.trades += [(quote["base"], quote["quote"]), (quote["quote"], quote["base"])]
             rates += self.rates(quote)
-        self.engine = Engine(self.trades)
-        self.engine.set(rates)
+        self.engine = Market(self.trades, rates)
+        self.fast = self.engine.listen()   # not possible if there are too many loops to list
+        self.rates_now = rates
         if self.kept is not None:
-            self.first_rates = rates
+            self.first_rates = list(rates)
         self.since = time.monotonic()
         self.next_look = self.since + LOOK_EVERY
-        self.check(self.since, self.engine.best(1), seen=False)
+        self.check(self.since, self.engine.search(LOOPS)[0], seen=False)
 
     def rates(self, quote):
         return [quote["bid"] * (1 - self.fee), 1 / quote["ask"] * (1 - self.fee)]
@@ -80,31 +84,35 @@ class Watcher:
         self.market[(quote["base"], quote["quote"])] = quote
         start = time.perf_counter_ns()
         sell, buy = self.rates(quote)
-        first, _ = self.engine.tick(2 * place, sell)
-        second, _ = self.engine.tick(2 * place + 1, buy)
-        # A price can only open a loop that uses it. So the whole market needs a
-        # look only if this price made a loop pay, or if one was already open.
-        loops = []
-        if self.gap or min(first, second) < -SMALLEST_GAIN:
-            loops = self.engine.best(1)
+        if self.fast:
+            self.engine.tick(2 * place, sell)
+            self.engine.tick(2 * place + 1, buy)
+            self.first_times.append(time.perf_counter_ns() - start)
+        else:
+            self.rates_now[2 * place:2 * place + 2] = [sell, buy]
+            self.engine.set(self.rates_now)
+        loops, _ = self.engine.search(LOOPS)
         self.times.append(time.perf_counter_ns() - start)
         self.prices += 1
         if self.kept is not None:
             self.kept.append((place, sell, buy))
         self.check(time.monotonic(), loops, seen=True)
 
+    def path_of(self, trades):
+        return [self.trades[trades[0]][0]] + [self.trades[trade][1] for trade in trades]
+
     def check(self, now, loops, seen):
+        """loops: the best ones that pay right now, as (weight, trade numbers)."""
+        self.trader.look(now, [(weight, self.path_of(trades)) for weight, trades in loops], self.market,
+                         tradable=seen)   # a gap that was open when we connected could be hours old
         if not loops:
             self.end(now, seen=True)
             return
-        path = [self.trades[loops[0][0]][0]] + [self.trades[trade][1] for trade in loops[0]]
-        gain = math.expm1(-self.engine.weight(loops[0])) * 100
+        gain = math.expm1(-loops[0][0]) * 100
         if self.gap is None:
             self.gap = {"start": now, "utc": datetime.now(timezone.utc), "seen": seen, "best": -1, "path": ""}
-            if seen:   # one that was open when we connected could be hours old
-                self.trader.gap_opened(now, path, self.market)
         if gain > self.gap["best"]:
-            self.gap.update(best=gain, path=">".join(path))
+            self.gap.update(best=gain, path=">".join(self.path_of(loops[0][1])))
 
     def end(self, now, seen):
         """Close the open gap. seen is False if we lost sight of it instead."""
@@ -132,10 +140,12 @@ class Watcher:
                         f"{100 * self.looks_open / self.looks:.2f}% ({self.looks} looks)")
         if lengths:
             text.append(f"Usual (median) gap: {median(lengths) * 1000:.0f} ms, longest {max(lengths):.1f} s")
-        if self.times:
-            ordered = sorted(self.times)
-            text.append(f"Price to answer: {ordered[len(ordered) // 2] / 1000:.1f} microseconds (median), "
-                        f"{ordered[len(ordered) * 99 // 100] / 1000:.1f} (99%), Python included")
+        for name, times in (("best loop of up to 4 trades", self.first_times),
+                            ("best loops of any length", self.times)):
+            if times:
+                ordered = sorted(times)
+                text.append(f"Price to {name}: {ordered[len(ordered) // 2] / 1000:.1f} microseconds (median), "
+                            f"{ordered[len(ordered) * 99 // 100] / 1000:.1f} (99%), Python included")
         return text + self.trader.summary()
 
     def save_prices(self, path):
@@ -152,7 +162,7 @@ class Watcher:
                 file.write(f"{2 * place} {sell!r}\n{2 * place + 1} {buy!r}\n")
 
 
-def watch(stream, fee, seconds, path=None, rules=None, prices_path=None):
+def watch(stream, fee, seconds, path=None, rules=None, budget=BUDGET, least=LEAST, prices_path=None):
     """Run for some seconds. Prints each gap and adds it to a CSV file."""
     lengths = []
     file = writer = None
@@ -174,7 +184,7 @@ def watch(stream, fee, seconds, path=None, rules=None, prices_path=None):
         print(f"{row['opened_utc'][11:23]}  open {row['seconds'] * 1000:8.0f} ms  "
               f"up to {row['best_percent']:+.4f}%  {row['path']}")
 
-    watcher = Watcher(fee, on_gap, rules, keep_prices=prices_path is not None)
+    watcher = Watcher(fee, on_gap, rules, budget, least, keep_prices=prices_path is not None)
     stream.on_connect = watcher.reset
     stream.listener = watcher.on_price
     stream.start()

@@ -140,7 +140,6 @@ class WatchTests(unittest.TestCase):
     def setUpClass(cls):
         if engine.load() is None:
             engine.build()
-        engine.engines.clear()
         engine.library = engine.load()
 
     def test_gap_opens_and_closes(self):

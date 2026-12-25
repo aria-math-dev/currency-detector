@@ -1,10 +1,12 @@
 import json
+import math
 import unittest
 from unittest.mock import patch
 
 from arbitrage.graph import build_edges
-from arbitrage.detector import find_arbitrage
-from arbitrage.paper import NO_RULES, PaperTrader, fetch_rules, most_in, parse_rules, round_down, run_loop
+from arbitrage.engine import find_arbitrage
+from arbitrage.paper import (NO_RULES, PaperTrader, Trip, fetch_rules, most_in, parse_rules,
+                             round_down, start_at_home)
 from arbitrage.rates import load_file
 
 
@@ -22,31 +24,89 @@ def rule(**changes):
     return {**NO_RULES, **changes}
 
 
+def trip(delay, prices, start=100, rules=None, fee=0, later=()):
+    """Go around PATH. later is a list of (second, prices) that replace the first ones."""
+    journey = Trip(delay, PATH, start, 0, prices)
+    now = prices
+    for second, prices in [*later, (99, None)]:
+        journey.run(second - 1e-6, now, rules or {}, fee)
+        now = prices
+    return journey
+
+
 class PaperTests(unittest.TestCase):
-    def test_profit_without_rules(self):
-        self.assertAlmostEqual(run_loop(PATH, 100, market(), {}, 0), 1)
-        self.assertAlmostEqual(run_loop(PATH, 100, market(), {}, 0.001), 100 * (1.01 * 0.999 ** 3 - 1))
+    def test_everything_fills(self):
+        for delay in (0, 0.05):
+            journey = trip(delay, market())
+            self.assertEqual(journey.outcome, "finished")
+            self.assertAlmostEqual(journey.profit(), 1)
+        self.assertAlmostEqual(trip(0, market(), fee=0.001).profit(), 100 * (1.01 * 0.999 ** 3 - 1))
 
     def test_same_profit_as_the_detector_on_real_prices(self):
         quotes = load_file("snapshot")
         prices = {(quote["base"], quote["quote"]): quote for quote in quotes}
         for loop in find_arbitrage(build_edges(quotes)):
-            start = loop["max_start"] * 0.999
-            profit = run_loop(loop["path"], start, prices, {}, 0)
-            self.assertAlmostEqual(profit / start * 100, loop["profit_percent"], places=9)
+            path = start_at_home(loop["path"])
+            start = most_in(path, prices, 0, budget=1e12) * 0.999
+            journey = Trip(0, path, start, 0, prices)
+            journey.run(0, prices, {}, 0)
+            self.assertEqual(journey.outcome, "finished")
+            self.assertAlmostEqual(journey.cash / start * 100, loop["profit_percent"], places=9)
 
-    def test_rounding_leaves_something_behind_but_does_not_lose_it(self):
-        # 105 USDT buys 10.5 ETH, rounded down to 10. The other 5 USDT are kept.
-        rules = {("ETH", "USDT"): rule(step=1)}
-        self.assertAlmostEqual(run_loop(PATH, 105, market(), rules, 0), 1)
-        # 0.9 of the 1.0 BTC is sold. The 0.1 left cost 10 USDT, so it counts for 10.
-        rules = {("BTC", "USDT"): rule(step=0.9)}
-        self.assertAlmostEqual(run_loop(PATH, 100, market(), rules, 0), 0.9 * 101 + 10 - 100)
+    def test_first_price_gone_costs_nothing(self):
+        gone = market()
+        gone[("ETH", "USDT")] = dict(gone[("ETH", "USDT")], ask=10.01)
+        journey = trip(0.05, market(), later=[(0.04, gone)])
+        self.assertEqual((journey.outcome, journey.profit()), ("missed", 0))
+
+    def test_last_price_gone_means_selling_at_a_loss(self):
+        # We hold 1 BTC when the price drops from 101 to 99. The limit stops the
+        # third order, and one delay later the BTC is sold at 99.
+        journey = trip(0.05, market(), later=[(0.12, market(btc_bid=99.0))])
+        self.assertEqual(journey.outcome, "broken")
+        self.assertAlmostEqual(journey.profit(), -1)
+
+    def test_price_that_recovers_is_not_missed(self):
+        journey = trip(0.05, market(), later=[(0.01, market(btc_bid=99.0)), (0.12, market(btc_bid=102.0))])
+        self.assertEqual(journey.outcome, "finished")
+        self.assertAlmostEqual(journey.profit(), 2)
+
+    def test_somebody_else_took_most_of_it(self):
+        # Only 0.4 of our 1 BTC finds a buyer. The rest waits for the next quote.
+        thin = market()
+        thin[("BTC", "USDT")] = dict(thin[("BTC", "USDT")], bid_size=0.4)
+        journey = trip(0.05, market(), later=[(0.12, thin), (1.0, market(btc_bid=98.0))])
+        self.assertEqual(journey.outcome, "broken")
+        # 0.4 at 101 with the loop, 0.4 at 101 on the way home, 0.2 at 98.
+        self.assertAlmostEqual(journey.profit(), 0.8 * 101 + 0.2 * 98 - 100)
+
+    def test_nobody_buys_so_patience_ends(self):
+        thin = market(btc_bid=50.0)
+        thin[("BTC", "USDT")]["bid_size"] = 0.001
+        journey = trip(0.05, market(), later=[(0.12, thin)])
+        self.assertEqual(journey.outcome, "broken")
+        self.assertAlmostEqual(journey.profit(), -50)
+
+    def test_stuck_without_a_direct_way_home(self):
+        prices = {("X", "BTC"): {"bid": 1, "ask": 1, "bid_size": 9, "ask_size": 9},
+                  ("BTC", "USDT"): {"bid": 7, "ask": 7, "bid_size": 9, "ask_size": 9}}
+        journey = Trip(0, PATH, 100, 0, market())
+        self.assertEqual(journey.way_home("X", prices), "BTC")
+        self.assertIsNone(journey.way_home("Y", prices))
+
+    def test_rounding_leaves_crumbs(self):
+        # 105 USDT buys 10.5 ETH, rounded down to 10. The other 5 USDT were never spent.
+        journey = trip(0, market(), start=105, rules={("ETH", "USDT"): rule(step=1)})
+        self.assertAlmostEqual(journey.profit(), 1)
+        # 0.9 of the 1.0 BTC is sold. The 0.1 left is too small to sell, but still worth 10.1.
+        journey = trip(0, market(), rules={("BTC", "USDT"): rule(step=0.9)})
+        self.assertEqual(journey.outcome, "finished")
+        self.assertAlmostEqual(journey.profit(), 1)
 
     def test_refused_when_too_small(self):
-        self.assertIsNone(run_loop(PATH, 4, market(), {("ETH", "USDT"): rule(min_value=5)}, 0))
-        self.assertIsNone(run_loop(PATH, 4, market(), {("ETH", "USDT"): rule(min_size=1)}, 0))
-        self.assertIsNone(run_loop(PATH, 4, market(), {("ETH", "USDT"): rule(step=1)}, 0))
+        for limit in (rule(min_value=5), rule(min_size=1), rule(step=1)):
+            journey = trip(0, market(), start=4, rules={("ETH", "USDT"): limit})
+            self.assertEqual((journey.outcome, journey.profit()), ("refused", 0))
 
     def test_round_down(self):
         self.assertAlmostEqual(round_down(0.3, 0.1), 0.3)
@@ -61,19 +121,44 @@ class PaperTests(unittest.TestCase):
         self.assertAlmostEqual(most_in(PATH, prices, 0), 1000)    # the budget
         self.assertIsNone(most_in(["ETH", "BTC", "ETH"], {("ETH", "BTC"): market()[("ETH", "BTC")]}, 0))
 
-    def test_a_late_order_gets_the_later_price(self):
+    def test_starts_from_dollars(self):
+        self.assertEqual(start_at_home(["ETH", "BTC", "USDT", "ETH"]), PATH)
+        self.assertEqual(start_at_home(["X", "Y", "X"]), ["X", "Y", "X"])
+
+    def test_only_gaps_worth_it_and_each_only_once(self):
         trader = PaperTrader(0)
-        trader.gap_opened(10.0, PATH, market())
-        trader.settle(10.06, market(btc_bid=99.0))    # the gap closed within 50 ms
-        trader.settle(10.30, market(btc_bid=102.0))
-        self.assertAlmostEqual(trader.results[0][0], 5)
-        self.assertAlmostEqual(trader.results[0.05][0], -5)
-        self.assertAlmostEqual(trader.results[0.2][0], 10)
-        self.assertEqual(trader.results[1], [])
+        loops = [(-math.log(1.01), PATH)]   # promises 1% of 500 dollars
+        tiny = market()
+        tiny[("ETH", "USDT")] = dict(tiny[("ETH", "USDT")], ask_size=0.05)   # 1% of 50 cents
+        trader.look(0, loops, tiny)
+        self.assertEqual(trader.opened, [])
+        trader.look(1, loops, market())
+        trader.look(2, loops, market())   # still the same gap
+        self.assertEqual(len(trader.opened), 1)
+        self.assertAlmostEqual(trader.opened[0], 5)
+        trader.look(3, [], market())
+        trader.look(4, loops, market())
+        self.assertEqual(len(trader.opened), 2)
+        trader.settle(9, market())
+        self.assertIn("2, promising $10.00 in total", trader.summary()[0])
+        self.assertIn("50 ms per order: 2 finished, 0 broken off halfway, 0 missed, 0 refused as too small, "
+                      "result +10.0000 dollars", trader.summary()[3])
+
+    def test_most_dollars_beats_most_percent(self):
+        prices = market()
+        for name, size in (("ETH", 0.01), ("LTC", 50)):
+            prices[(name, "USDT")] = {"bid": 9.9, "ask": 10.0, "bid_size": 500, "ask_size": size}
+            prices[(name, "BTC")] = {"bid": 0.1, "ask": 0.11, "bid_size": 500, "ask_size": 500}
+        trader = PaperTrader(0)
+        trader.look(0, [(-math.log(1.05), PATH), (-math.log(1.01), ["USDT", "LTC", "BTC", "USDT"])], prices)
+        self.assertEqual(trader.done[0][0].path[1], "LTC")
+
+    def test_lost_connection(self):
+        trader = PaperTrader(0)
+        trader.look(0, [(-math.log(1.01), PATH)], market())
         trader.forget()
         trader.settle(99, market())
-        self.assertEqual(trader.results[1], [])
-        self.assertIn("0 made money, total -5.0000 dollars", trader.summary()[1])
+        self.assertEqual([len(trips) for trips in trader.done.values()], [1, 0, 0, 0])
 
     def test_reading_the_rules(self):
         answer = {"symbols": [{"baseAsset": "ETH", "quoteAsset": "USDT", "filters": [

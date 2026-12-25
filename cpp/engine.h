@@ -50,8 +50,6 @@ public:
 
     const std::vector<Loop>& loops() const { return loops_; }
 
-    uint16_t emptyTrade() const { return empty_; }
-
     void setRate(int trade, double rate) { weight_[trade] = -std::log(rate); }
 
     // The fast part: store one new rate and return the best loop that uses it.
@@ -77,11 +75,6 @@ public:
             return {0.0, -1};
         }
         return {best + weight[trade], loopOf_[where]};
-    }
-
-    double weightOf(const Loop& loop) const {
-        return weight_[loop.trades[0]] + weight_[loop.trades[1]] +
-               weight_[loop.trades[2]] + weight_[loop.trades[3]];
     }
 
 private:

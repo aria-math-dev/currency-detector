@@ -2,7 +2,8 @@
 python main.py build
 python main.py serve [--host 127.0.0.1] [--port 8000]
 python main.py page
-python main.py watch [--fee 0.0002] [--minutes 5] [--file logs/gaps.csv] [--prices logs/prices.txt]
+python main.py watch [--fee 0.0002] [--minutes 5] [--budget 1000] [--least 0.01]
+                     [--file logs/gaps.csv] [--prices logs/prices.txt]
 python main.py log [--days 7] [--every 60] [--fee 0.001] [--file logs/prices.csv]
 python main.py study [--file logs/prices.csv]"""
 
@@ -15,7 +16,7 @@ from arbitrage.depth import best_amount, fetch_trades
 from arbitrage import engine
 from arbitrage.logger import log_prices
 from arbitrage.page import saved_page
-from arbitrage.paper import fetch_rules
+from arbitrage.paper import BUDGET, LEAST, fetch_rules
 from arbitrage.rates import SOURCES, RatesUnavailable, fetch_binance, get_quotes
 from arbitrage.stream import PriceStream
 from arbitrage.study import length_of, lifetime_text, read_log, save_study, study
@@ -43,6 +44,9 @@ def main():
     watch_command = commands.add_parser("watch", help="time every gap, price by price (needs build)")
     watch_command.add_argument("--fee", type=float, default=0.0002)
     watch_command.add_argument("--minutes", type=float, default=5)
+    watch_command.add_argument("--budget", type=float, default=BUDGET, help="most dollars in one pretend trade")
+    watch_command.add_argument("--least", type=float, default=LEAST,
+                               help="dollars a gap must promise before it is traded")
     watch_command.add_argument("--file", help="also add each gap to this CSV file")
     watch_command.add_argument("--prices", help="also save every price, for the speed test")
     log_command = commands.add_parser("log", help="record live scans to a CSV file")
@@ -83,7 +87,7 @@ def main():
             print("Watching every price. Ctrl+C stops early.")
             rules = fetch_rules(fetch_binance())
             _, summary = watch(PriceStream(), options.fee, options.minutes * 60, options.file, rules,
-                               options.prices)
+                               options.budget, options.least, options.prices)
         except (ValueError, RatesUnavailable) as error:
             sys.exit(f"Error: {error}")
         print("\n".join(summary))

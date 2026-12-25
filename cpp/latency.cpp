@@ -9,6 +9,7 @@
 
 #include "detector.h"
 #include "engine.h"
+#include "search.h"
 
 // Count every memory allocation, to prove the fast part makes none.
 static long long allocations = 0;
@@ -163,15 +164,33 @@ int main(int count, char** words) {
         whole[i] = nanoseconds(start, Clock::now());
     }
 
+    // The best 10 loops of any length, searched again after every price.
+    std::vector<double> weight, any(std::min(prices, 20000));
+    for (double rate : market.firstRate) {
+        weight.push_back(-std::log(rate));
+    }
+    size_t longest = 0;
+    for (size_t i = 0; i < any.size(); i++) {
+        auto start = Clock::now();
+        weight[market.trade[i]] = -std::log(market.rate[i]);
+        LoopSearch search(market.currencies, market.source, market.target, weight);
+        const std::vector<FoundLoop>& found = search.run(10, 2, -SMALLEST_GAIN, 3000000);
+        any[i] = nanoseconds(start, Clock::now());
+        if (!found.empty()) {
+            longest = std::max(longest, found[0].trades.size());
+        }
+    }
+
     std::printf("%s prices, %d currencies, %zu pairs, %zu loops listed in %.1f ms\n",
                 count > 1 ? "Real" : "Made-up", market.currencies, market.source.size() / 2,
                 engine.loops().size(), buildMs);
     std::printf("%-34s %9s %9s %9s\n", "nanoseconds per price", "median", "99%", "99.9%");
     print("engine: best loop for this price", times);
     print("engine, after other work", cold);
+    print("search: loops of any length", any);
     print("Bellman-Ford: any loop at all", whole);
     print("(the clock itself)", empty);
     std::printf("memory allocations in %d prices: %lld\n", prices, made);
-    std::printf("(prices where a loop paid: %d, cycle trades: %zu)\n", paying, cycles);
+    std::printf("(prices where a loop paid: %d, cycle trades: %zu, longest best loop: %zu)\n", paying, cycles, longest);
     return 0;
 }

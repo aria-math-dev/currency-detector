@@ -6,9 +6,9 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
-from arbitrage import detector, engine
+from arbitrage import engine
 from arbitrage.graph import build_edges
-from arbitrage.rates import get_quotes, load_file
+from arbitrage.rates import load_file
 from arbitrage.simulate import make_forex
 from tests.test_detector import q
 
@@ -29,35 +29,62 @@ class EngineTests(unittest.TestCase):
     def setUpClass(cls):
         if engine.load() is None:
             engine.build()
-        engine.engines.clear()
         engine.library = engine.load()
         if engine.library is None:
             raise AssertionError("the engine was built but cannot be loaded")
 
     def same(self, edges):
-        ours, python = engine.find_arbitrage(edges), detector.find_arbitrage(edges)
-        self.assertEqual(len(ours), len(python))
-        for a, b in zip(ours, python):
-            self.assertAlmostEqual(a["profit_percent"], b["profit_percent"])
-        if python:
-            self.assertEqual(ours[0]["path"], python[0]["path"])
-        self.assertAlmostEqual(engine.break_even_fee(edges), detector.break_even_fee(edges))
-        ranked = engine.rank_loops(edges)
+        """C++ and Python agree, and so does trying every loop. Returns the length of the best one."""
+        found = engine.find_arbitrage(edges), engine.rank_loops(edges), engine.break_even_fee(edges)
         with patch("arbitrage.engine.library", None):
-            slow = engine.rank_loops(edges)
-        self.assertEqual(len(ranked), len(slow))
-        for a, b in zip(ranked, slow):
-            self.assertAlmostEqual(a["profit_percent"], b["profit_percent"])
-            self.assertGreater(len(a["path"]), 3)
-        return len(python)
+            slow = engine.find_arbitrage(edges), engine.rank_loops(edges), engine.break_even_fee(edges)
+        self.assertAlmostEqual(found[2], slow[2])
+        self.assertEqual(found[1][1], slow[1][1])
+        for ours, python in ((found[0], slow[0]), (found[1][0], slow[1][0])):
+            self.assertEqual(len(ours), len(python))
+            for a, b in zip(ours, python):
+                self.assertAlmostEqual(a["profit_percent"], b["profit_percent"])
+        if found[0]:
+            self.assertEqual(found[0][0]["path"], slow[0][0]["path"])
+        return len(found[0][0]["path"]) - 1 if found[0] else 0
+
+    def every_total(self, edges):
+        """(weight, trades) of every loop, found the simplest possible way."""
+        weight = {(edge.source, edge.target): edge.weight for edge in edges}
+        names = sorted({edge.source for edge in edges})
+        totals = []
+        for size in range(2, len(names) + 1):
+            for path in itertools.permutations(names, size):
+                loop = [(path[i], path[(i + 1) % size]) for i in range(size)]
+                if path[0] == min(path) and all(trade in weight for trade in loop):
+                    totals.append((sum(weight[trade] for trade in loop), size))
+        return sorted(totals)
+
+    def test_brute_force_finds_nothing_better(self):
+        random.seed(8)
+        longer = 0
+        for _ in range(150):
+            edges = build_edges(random_market("ABCDEFG"[:random.randint(3, 7)]))
+            totals = self.every_total(edges)
+            loops, finished = engine.rank_loops(edges)
+            expected = [weight for weight, size in totals if size >= 3][:8]
+            self.assertEqual(finished, len({edge.source for edge in edges}))
+            self.assertEqual(len(loops), len(expected))
+            for loop, weight in zip(loops, expected):
+                self.assertAlmostEqual(loop["profit_percent"], math.expm1(-weight) * 100)
+            longer += bool(loops) and len(loops[0]["path"]) > 5
+            limit = max([0] + [-math.expm1(weight / size) for weight, size in totals])
+            self.assertAlmostEqual(engine.break_even_fee(edges), limit)
+        self.assertGreater(longer, 10)   # loops of more than 4 trades really were the best sometimes
 
     def test_same_answers_as_python_on_random_markets(self):
         random.seed(21)
-        found = 0
+        lengths = []
         for _ in range(300):
             names = "ABCDEFGH"[:random.randint(2, 8)]
-            found += self.same(build_edges(random_market(names))) > 0
-        self.assertTrue(50 < found < 290)
+            lengths.append(self.same(build_edges(random_market(names))))
+        self.assertGreater(lengths.count(0), 10)
+        self.assertGreater(sum(length > 4 for length in lengths), 10)
 
     def test_same_answers_on_the_saved_and_simulated_markets(self):
         for name in ("sample", "snapshot"):
@@ -73,7 +100,7 @@ class EngineTests(unittest.TestCase):
         self.assertAlmostEqual(engine.find_arbitrage(build_edges(long_loop))[0]["profit_percent"], 3100)
 
     def test_two_visitors_with_different_fees(self):
-        # Both use the same engine. Each must still get the answer for its own fee.
+        # They once shared one engine and could get answers for each other's fee.
         markets = [build_edges(make_forex(4), fee) for fee in (0, 0.001)]
         right = [[loop["path"] for loop in engine.find_arbitrage(edges)] for edges in markets]
         self.assertNotEqual(*right)
@@ -89,21 +116,42 @@ class EngineTests(unittest.TestCase):
                 list(pool.map(visit, markets, right))
         self.assertEqual(len(wrong), 0)
 
-    def test_too_many_loops_to_list(self):
-        market = random_market([f"C{i}" for i in range(12)], share=1)
-        edges = build_edges(market)
-        with patch("arbitrage.engine.Engine", side_effect=engine.TooLarge), patch.dict(engine.engines, clear=True):
-            loops = engine.find_arbitrage(edges)
-        self.assertEqual(len(loops), 1)
-        self.assertGreater(loops[0]["profit_percent"], 0)
+    def big_market(self, size, planted):
+        names = [f"C{i}" for i in range(size)]
+        value = {name: random.uniform(0.01, 100) for name in names}
+        quotes = [q(a, b, value[a] / value[b] * 0.999, value[a] / value[b] * 1.001)
+                  for a, b in itertools.combinations(names, 2)]
+        if planted:
+            quotes[0]["bid"] *= 1.02
+            quotes[0]["ask"] *= 1.02
+        return build_edges(quotes)
+
+    def test_seventy_currencies_that_all_trade_with_each_other(self):
+        random.seed(3)
+        quiet, planted = self.big_market(70, False), self.big_market(70, True)
+        self.assertEqual(engine.find_arbitrage(quiet), [])
+        self.assertEqual(engine.break_even_fee(quiet), 0)
+        loops, finished = engine.rank_loops(quiet)
+        self.assertEqual((len(loops), finished), (8, 70))
+        gain = 1.02 * 0.999 / 1.001 ** 2   # sell the planted pair, buy the way back through a third currency
+        self.assertAlmostEqual(engine.find_arbitrage(planted)[0]["profit_percent"], (gain - 1) * 100,
+                               delta=0.2)
+        self.assertGreater(engine.break_even_fee(planted), 0.005)
+
+    def test_running_out_of_steps_still_says_that_something_pays(self):
+        random.seed(4)
+        edges = build_edges(random_market("ABCDEFGH", share=1))
+        with patch("arbitrage.engine.MOST_STEPS", 1):
+            self.assertEqual(engine.rank_loops(edges)[1], 0)
+            self.assertGreater(engine.find_arbitrage(edges)[0]["profit_percent"], 0)
 
     def test_ticks_find_the_best_loop_through_the_changed_trade(self):
         random.seed(5)
         edges = build_edges(random_market("ABCDEFG", share=1))
         trades = [(edge.source, edge.target) for edge in edges]
         rates = [edge.rate for edge in edges]
-        fast = engine.Engine(trades)
-        fast.set(rates)
+        fast = engine.Market(trades, rates)
+        self.assertTrue(fast.listen())
         loops = self.every_loop(trades)
         for _ in range(400):
             changed = random.randrange(len(trades))
@@ -126,9 +174,3 @@ class EngineTests(unittest.TestCase):
                     if all(trade in number for trade in loop):
                         loops.append([number[trade] for trade in loop])
         return loops
-
-    def test_works_without_the_library(self):
-        edges = build_edges(get_quotes("forex"))
-        with patch("arbitrage.engine.library", None):
-            self.assertEqual(engine.find_arbitrage(edges), detector.find_arbitrage(edges))
-            self.assertEqual(engine.break_even_fee(edges), detector.break_even_fee(edges))

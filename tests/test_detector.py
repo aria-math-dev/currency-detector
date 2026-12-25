@@ -2,8 +2,8 @@ import itertools
 import random
 import unittest
 
-from arbitrage.detector import (all_profitable_loops, break_even_fee, find_arbitrage,
-                                reprice)
+from arbitrage.detector import reprice
+from arbitrage.engine import break_even_fee, find_arbitrage
 from arbitrage.graph import build_edges
 from arbitrage.rates import load_file, parse_binance
 
@@ -12,12 +12,12 @@ def q(base, quote, bid, ask):
     return {"base": base, "quote": quote, "bid": bid, "ask": ask}
 
 
-def best_by_brute_force(edges, max_trades=99):
+def best_by_brute_force(edges):
     """Try every simple loop and return the best final amount."""
     rates = {(edge.source, edge.target): edge.rate for edge in edges}
     nodes = sorted({edge.source for edge in edges})
     best = 0
-    for size in range(2, min(len(nodes), max_trades) + 1):
+    for size in range(2, len(nodes) + 1):
         for path in itertools.permutations(nodes, size):
             amount = 1
             for i in range(size):
@@ -97,12 +97,10 @@ class DetectorTests(unittest.TestCase):
     def test_empty(self):
         self.assertEqual(find_arbitrage([]), [])
 
-    def test_loop_longer_than_the_search_limit_is_still_reported(self):
-        quotes = [q("A", "B", 2, 2), q("B", "C", 2, 2), q("C", "D", 2, 2),
-                  q("D", "E", 2, 2), q("E", "A", 2, 2)]
-        edges = build_edges(quotes)
-        self.assertEqual(all_profitable_loops(edges), [])
-        self.assertAlmostEqual(find_arbitrage(edges)[0]["profit_percent"], 3100)
+    def test_long_loop(self):
+        names = "ABCDEFGH"
+        edges = build_edges([q(names[i], names[(i + 1) % 8], 2, 2) for i in range(8)])
+        self.assertAlmostEqual(find_arbitrage(edges)[0]["profit_percent"], 25500)   # 2 x 2 x ... 8 times
 
     def test_best_of_two_quotes_for_the_same_pair(self):
         quotes = [q("A", "B", 1.00, 1.01), q("A", "B", 1.03, 1.04)]
@@ -135,12 +133,12 @@ class DetectorTests(unittest.TestCase):
                     mid = value[a] / value[b] * random.uniform(0.99, 1.01)
                     quotes.append(q(a, b, mid * 0.997, mid * 1.003))
             edges = build_edges(quotes)
-            exists = best_by_brute_force(edges) > 1
+            best = best_by_brute_force(edges)
+            exists = best > 1
             loops = find_arbitrage(edges)
             self.assertEqual(len(loops) > 0, exists)
             seen[exists] += 1
-            best = best_by_brute_force(edges, max_trades=4)
-            if best > 1:
+            if exists:
                 self.assertAlmostEqual(loops[0]["profit_percent"], (best - 1) * 100)
             for loop in loops:
                 self.assertGreater(loop["profit_percent"], 0)

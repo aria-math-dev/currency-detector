@@ -4,7 +4,7 @@ import unittest
 from html.parser import HTMLParser
 
 from arbitrage import page as page_module
-from arbitrage.detector import find_arbitrage
+from arbitrage.engine import find_arbitrage
 from arbitrage.graph import build_edges
 from arbitrage.circle import choose_names
 from arbitrage.formats import day_change, number, price, turns
@@ -69,13 +69,12 @@ class PageTests(unittest.TestCase):
         self.assertIn("There are no loops in this market", view(quotes, 0))
 
     def test_loop_of_five_trades_is_shown(self):
-        # No loop of up to 4 trades pays here. Bellman-Ford finds the one of 5.
         names = "ABCDE"
         quotes = [{"base": names[i], "quote": names[(i + 1) % 5], "bid": 1.01, "ask": 1.02} for i in range(5)]
         screen = view(quotes, 0)
         self.assertIn(f"{(1.01 ** 5 - 1) * 100:+.4f}%", screen)
         self.assertIn("at least one loop pays", screen)
-        self.assertIn("There are no loops", view(quotes, 0.02))
+        self.assertIn("every one loses money right now", view(quotes, 0.02))
         self.assertIn("no loop of any length pays", view(load_file("snapshot"), 0.001))
 
     def test_loop_takes_the_first_seats(self):
