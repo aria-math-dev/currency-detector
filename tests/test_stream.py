@@ -115,7 +115,8 @@ class StreamTests(unittest.TestCase):
         clock = iter(range(0, 10_000, 40))   # every look at the clock is 40 seconds later
         with patch("arbitrage.stream.fetch_binance", side_effect=lambda: fresh()), \
                 patch("arbitrage.stream.time", wraps=time) as fake:
-            fake.monotonic.side_effect = lambda: next(clock)
+            me = threading.current_thread()   # streams left by other tests must not use up the fake clock
+            fake.monotonic.side_effect = lambda: next(clock) if threading.current_thread() is me else time.monotonic()
             with self.assertRaisesRegex(ConnectionError, "no prices are coming"):
                 PriceStream(server.url).follow()
 
