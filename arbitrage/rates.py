@@ -114,7 +114,7 @@ def fetch_binance():
 def ask(url):
     """Some sites refuse Python's standard name, so say which program is asking."""
     request = urllib.request.Request(url, headers={
-        "User-Agent": "currency-arbitrage-detector (github.com/aria-math-dev/currency-arbitrage-detector)"})
+        "User-Agent": "currency-detector (github.com/aria-math-dev/currency-detector)"})
     return urllib.request.urlopen(request, timeout=10)
 
 
