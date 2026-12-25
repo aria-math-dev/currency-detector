@@ -1,140 +1,78 @@
 # Currency Arbitrage Detector
 
-Finds loops of currency conversions that end with more money than they started with, **after spread, fees and order size**.
+**[Open the demo](https://aria-math-dev.github.io/currency-arbitrage-detector/)** (simulated prices)
 
-- **Python** (standard library only): detector, REST API, live price logger
-- **C++17**: the same negative cycle detection, for speed
-- **Trading screen**: drawn by Python as plain HTML and SVG, no JavaScript
+![The trading screen: a loop opens, closes, and another one opens](docs/demo.gif)
+
+Finds loops of currency trades that end with more money than they started with, after the spread, fees and order size. It uses Bellman-Ford negative cycle detection.
+
+**Result so far:** in a five-minute live test on Binance, all 61 scans had a profitable loop before fees, and none had one after a 0.1% fee per trade. The best loop could survive a fee of 0.0265%.
+
+Python standard library only, plus a C++ version of the detector. No JavaScript.
 
 ## Run
 
 ```
-python main.py scan                          # made-up quotes with a planted loop
-python main.py scan --source forex           # simulated forex market with a planted loop
-python main.py scan --source snapshot        # real Binance prices, 24 Dec 2026
-python main.py scan --source binance         # live Binance prices
-python main.py scan --source binance --depth # also use deeper order book levels
 python main.py serve                         # trading screen and REST API on http://127.0.0.1:8000
-python main.py page                          # rebuild docs/index.html from simulated and saved prices
-python main.py log --days 7                  # record live prices every minute
-python main.py report                        # summarise the recording
+python main.py scan --source binance         # one live scan (also: forex, snapshot, sample)
+python main.py scan --source binance --depth # use deeper order book prices too
+python main.py log --days 7 --every 5        # record live prices
+python main.py study                         # turn the recording into results on the screen
 python benchmark.py                          # C++ against Python (needs g++)
-python -m unittest                           # tests (the C++ tests need g++)
+python -m unittest                           # tests
 ```
 
-`--fee 0.001` means 0.1% per trade (the default).
+`--fee 0.001` means 0.1% per trade. For live prices on the screen, open `http://127.0.0.1:8000/?source=binance`.
 
 ## How it works
 
 1. Currencies are nodes. Each quote gives two edges: sell at `bid`, buy at `1 / ask`, both reduced by the fee.
-2. A loop is profitable when its rates multiply to more than 1.
-3. Give each edge the weight `-log(rate)`. Multiplying becomes adding, so profit means the weights sum to **less than 0**: a negative cycle.
-4. Bellman-Ford relaxes every edge again and again, remembering which edge last improved each node. After each pass, follow those links backwards. If they lead back to a node already on the same walk, that is a negative cycle.
-5. If one exists, a full search tries every loop of up to 4 trades and ranks them by profit.
+2. A loop pays when its rates multiply to more than 1.
+3. Give each edge the weight `-log(rate)`. Multiplying becomes adding, so a loop pays when its weights add up to **less than 0**: a negative cycle. Dijkstra cannot find these, because it assumes no negative weights.
+4. Bellman-Ford improves distances pass by pass and remembers which edge last improved each node. After each pass, those links are followed backwards. If they return to a node already on the walk, that is a negative cycle.
+5. Only then does a full search rank every loop of up to 4 trades.
 
-Dijkstra cannot do this: it assumes no negative weights.
+Detection takes `O(V * E)` at worst, but stops at the first pass that finds a cycle or changes nothing.
 
-**Complexity.** Detection is `O(V * E)` at worst, but stops at the first pass that finds a cycle or changes nothing. The full search grows quickly with loop length, which is why it is limited to 4 trades and only runs when a loop exists. In the saved real prices, allowing 6 trades finds nothing better.
+**Order size.** If a trade accepts at most `C`, and 1 starting unit has grown to `m` by then, you can start with at most `C / m`. The smallest limit in the loop decides.
 
-## The trading screen
-
-It opens on a **simulated** forex market, because free live forex quotes with bid and ask are hard to get. The prices, the volume and the $100,000 paper equity are made up (`arbitrage/simulate.py`); the loop is planted, and the detector finds it like any other. The market plays 40 ticks and starts again: one loop opens and closes, then another. Python works out every tick with the real detector, and CSS shows them in turn. There is no JavaScript.
-
-Use the top left menu to switch to real Binance prices. With `python main.py serve`, the live view adds real price lines and volume. It moves by never finishing: the server keeps the page open and sends a new screen every 2 seconds, which hides the one before.
-
-## What real prices show
-
-33 real Binance pairs, 12 currencies, fetched together:
-
-| Fee per trade | Result |
+| Read first | What it does |
 |---|---|
-| 0% | +0.0077%, EUR -> BTC -> USDT -> ETH -> EUR, at most 186 EUR in, 0.014 EUR profit |
-| 0.0019% | the last loop disappears |
-| 0.1% | nothing |
+| `arbitrage/graph.py` | quotes to edges |
+| `arbitrage/detector.py` | finds and ranks loops |
+| `cpp/detector.h` | the same detection in C++ |
 
-A five-minute live run on GitHub's servers (24 Dec 2026, 19:05 to 19:10 UTC, about 97 pairs, one scan every 5 seconds):
+## Results
+
+Five minutes of live Binance prices (24 Dec 2026, 19:05 to 19:10 UTC, about 97 pairs, a scan every 5 seconds):
 
 | Measured | Result |
 |---|---|
 | Scans with a loop before fees | 61 of 61 |
-| Those loops still profitable one second later, before fees | 48 of 61 |
+| Those loops still paying one second later, before fees | 48 of 61 |
 | Scans with a loop after a 0.1% fee | 0 of 61 |
-| Highest fee any loop could survive | 0.0265% per trade |
 
-So price gaps are common, and fees are what remove them. Five minutes is a check, not a study: use `log` and `report` to measure a week.
+Five minutes is a check, not a study. `log` and `study` exist to measure a week.
 
-## From a log to results
+**Speed.** One detection among 200 currencies (39,800 edges) takes 9.2 ms in Python and 0.06 ms in C++ (2.1 GHz Xeon, `g++ -O2`, search only). Checking for a cycle after every pass, instead of always running V passes, cut the C++ time from 5.9 ms.
 
-```
-python main.py log --days 7 --every 5 --file logs/week.csv
-python main.py study --file logs/week.csv
-```
+**Checked by:** brute force on 500 random markets for Python, and Python against C++ on 500 more. Every push also runs a live test against Binance.
 
-`study` answers three questions and puts the results on the screen under real Binance prices:
-
-- At which fees would a loop have paid, and in how many scans?
-- How many loops were still there one second later?
-- How long does one loop stay the best one? Only stretches seen from start to end are counted.
-
-## Order size
-
-Quotes can carry `bid_size` and `ask_size` (in the base currency). Each loop then reports `max_start`, `max_profit` and `limited_by`, the trade that sets the limit. If a trade accepts at most `C`, and 1 starting unit has grown to `m` by then, you can start with at most `C / m`. The smallest limit wins. If any size is missing, all three are `null`.
-
-`--depth` goes further. It downloads the order books and finds the amount with the highest profit when larger amounts trade at worse prices.
-
-## Logging live prices
-
-`log` adds one row a minute to `logs/prices.csv`:
-
-- the best loop before fees and after fees
-- the break-even fee: the highest fee per trade that some loop could survive
-- a recheck: the same loop priced again one second later, because prices move before you can finish trading
-
-A lost connection is recorded as `failed` and logging continues. After Ctrl+C or a restart, run it again to continue the same file; `--days` counts from each start.
-
-## C++ against Python
-
-Time for one detection (step 4), on a 2.1 GHz Xeon cloud machine with `g++ -O2`:
-
-| Currencies | Edges | Loop exists | Python | C++ | Speedup |
-|---|---|---|---|---|---|
-| 10 | 90 | no | 35 us | 0.26 us | 138x |
-| 10 | 90 | yes | 25 us | 0.41 us | 62x |
-| 50 | 2,450 | no | 545 us | 4.4 us | 123x |
-| 50 | 2,450 | yes | 802 us | 4.0 us | 203x |
-| 200 | 39,800 | no | 9.1 ms | 66 us | 137x |
-| 200 | 39,800 | yes | 9.2 ms | 61 us | 150x |
-
-Beating Python is expected, and the exact ratio changes between runs. The bigger gain was the algorithm: checking for a cycle after every pass, instead of always running V passes, cut the last C++ row from 5.9 ms to 0.06 ms.
-
-Only detection is timed, not reading input or downloading prices. C++ uses numbered arrays while Python uses dictionaries, so part of the gap is data layout.
-
-## Tests
-
-- Python finds the same best loop (up to 4 trades) as brute force on 500 random markets.
-- C++ returns the same cycle as Python on 500 random markets.
-- `.github/workflows/check.yml` runs the tests, opens the live screen and records five minutes of live prices on every push.
-
-## API
+## REST API
 
 | Request | Returns |
 |---|---|
-| `GET /` | trading screen, starts with simulated forex; `?source=binance&fee=0.001` for live prices; live prices update every 2 seconds, `&pause=1` stops that |
+| `GET /arbitrage?source=binance&fee=0.001` | best loops |
+| `POST /arbitrage` | best loops in your own quotes: `{"fee": 0, "quotes": [{"base", "quote", "bid", "ask"}]}` |
+| `GET /rates?source=binance` | the quotes in use |
 | `GET /health` | status |
-| `GET /rates?source=sample` | quotes in use |
-| `GET /arbitrage?source=sample&fee=0.001&max_loops=5` | best loops found |
-| `POST /arbitrage` | best loops in your own quotes |
 
-```
-curl -X POST http://127.0.0.1:8000/arbitrage \
-  -d '{"fee": 0, "quotes": [{"base": "EUR", "quote": "USD", "bid": 1.0999, "ask": 1.1001}]}'
-```
-
-Bad input returns 400. An unreachable rate provider returns 502.
+Bad input returns 400. If Binance cannot be reached, 502.
 
 ## Limits
 
-- Every scan searches the whole graph again instead of updating only the prices that changed.
-- Prices are polled over the internet, so they are already old when they arrive. Real trading firms use faster feeds.
-- Exchange minimum order sizes and rounding rules are not checked.
-- This is a detector. It does not trade.
+- The demo opens on simulated forex, with planted loops and pretend money. Real prices need `python main.py serve`.
+- Prices are already a little old when they arrive, and can move between trades.
+- Every scan searches the whole graph again instead of only what changed.
+- Exchange minimum order sizes are not checked.
+- It detects. It does not trade.

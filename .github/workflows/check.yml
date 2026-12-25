@@ -38,8 +38,8 @@ jobs:
         run: |
           set -o pipefail
           python3 main.py log --days 0.0035 --every 5
-          python3 main.py report | tee report.txt
-          echo "::notice title=Five minute log::$(tr '\n' ';' < report.txt)"
+          python3 main.py study | tee study.txt
+          echo "::notice title=Five minute log::$(tr '\n' ';' < study.txt)"
       - uses: actions/upload-artifact@v4
         with:
           name: live-log

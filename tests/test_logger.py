@@ -5,8 +5,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from arbitrage.logger import log_prices, summarise
+from arbitrage.logger import log_prices
 from arbitrage.rates import RatesUnavailable, load_file
+from arbitrage.study import read_log, study
 
 
 class LoggerTests(unittest.TestCase):
@@ -33,13 +34,13 @@ class LoggerTests(unittest.TestCase):
             # A scan that finds a loop asks for prices a second time.
             self.run_log(path, 3, [snapshot, snapshot, offline, sample, snapshot])
             self.run_log(path, 2, [[], sample, offline])
-            result = summarise(path)
+            result = study(read_log(path))
         self.assertEqual((result["scans"], result["failed"]), (4, 1))
-        self.assertEqual(result["gross_share"], 75)
-        self.assertEqual(result["net_share"], 50)
+        self.assertEqual(result["fees"][0], [0, 75])
+        self.assertEqual(result["fees"][-1], [0.1, 50])
         # Rechecks: same prices (survived), pairs gone (skipped), offline (skipped).
-        self.assertEqual((result["survived"], result["rechecked"]), (1, 1))
-        self.assertAlmostEqual(result["highest_break_even"], 0.3993, places=3)
+        self.assertEqual((result["still_there"], result["rechecked"]), (100, 1))
+        self.assertAlmostEqual(result["highest_fee"], 0.3993, places=3)
 
     def test_recheck_notices_a_vanished_loop(self):
         before = load_file("sample")
@@ -48,9 +49,8 @@ class LoggerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "prices.csv")
             self.run_log(path, 1, [before, after])
-            result = summarise(path)
-        self.assertEqual((result["survived"], result["rechecked"]), (0, 1))
-        self.assertEqual((result["net_survived"], result["net_rechecked"]), (0, 1))
+            result = study(read_log(path))
+        self.assertEqual((result["still_there"], result["rechecked"]), (0, 1))
 
     def test_refuses_a_file_with_other_columns(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -65,4 +65,4 @@ class LoggerTests(unittest.TestCase):
             path = os.path.join(folder, "prices.csv")
             self.run_log(path, 1, [RatesUnavailable("offline")])
             with self.assertRaises(ValueError):
-                summarise(path)
+                study(read_log(path))

@@ -2,15 +2,14 @@
 python main.py serve [--host 127.0.0.1] [--port 8000]
 python main.py page
 python main.py log [--days 7] [--every 60] [--fee 0.001] [--file logs/prices.csv]
-python main.py report [--file logs/prices.csv]
-python main.py study [--file logs/week.csv]"""
+python main.py study [--file logs/prices.csv]"""
 
 import argparse
 import sys
 
 from arbitrage.api import DEFAULT_FEE, make_server, scan
 from arbitrage.depth import best_amount, fetch_trades
-from arbitrage.logger import log_prices, summarise
+from arbitrage.logger import log_prices
 from arbitrage.page import saved_page
 from arbitrage.rates import SOURCES, RatesUnavailable, get_quotes
 from arbitrage.study import length_of, read_log, save_study, study
@@ -38,10 +37,8 @@ def main():
     log_command.add_argument("--every", type=float, default=60, help="seconds between scans")
     log_command.add_argument("--fee", type=float, default=DEFAULT_FEE)
     log_command.add_argument("--file", default="logs/prices.csv")
-    report_command = commands.add_parser("report", help="summarise a log file")
-    report_command.add_argument("--file", default="logs/prices.csv")
     study_command = commands.add_parser("study", help="turn a log into results on the screen")
-    study_command.add_argument("--file", default="logs/week.csv")
+    study_command.add_argument("--file", default="logs/prices.csv")
     options = parser.parse_args()
 
     if options.command == "serve":
@@ -79,30 +76,12 @@ def main():
         print(f"{result['scans']} scans over {length_of(result)}, {result['failed']} failed")
         for fee, part in result["fees"]:
             print(f"  a loop pays at {fee:g}% per trade: {part}% of scans")
+        print(f"  highest fee any loop could survive: {result['highest_fee']:g}%")
+        if result["rechecked"]:
+            print(f"  loops still paying a second later, before fees: {result['still_there']:g}%")
         if result["median_lifetime"] is not None:
             print(f"  a loop stays the best one for {result['median_lifetime']:g} seconds (median)")
         print("Saved to data/study.json and docs/index.html")
-        return
-
-    if options.command == "report":
-        try:
-            result = summarise(options.file)
-        except (OSError, ValueError) as error:
-            sys.exit(f"Error: {error}")
-        fees = ", ".join(f"{fee * 100:g}%" for fee in result["fees"])
-        print(f"{result['first']} to {result['last']}")
-        print(f"{result['scans']} scans, {result['failed']} failed, fee {fees} per trade")
-        print(f"Loop before fees: {result['gross_share']:.2f}% of scans")
-        print(f"Loop after fees:  {result['net_share']:.2f}% of scans")
-        if result["rechecked"]:
-            print(f"Still profitable 1 second later, before fees: "
-                  f"{result['survived']} of {result['rechecked']}")
-        if result["net_rechecked"]:
-            print(f"Still profitable 1 second later, after fees: "
-                  f"{result['net_survived']} of {result['net_rechecked']}")
-        print(f"Highest fee any loop could survive: {result['highest_break_even']:.4f}% per trade")
-        if result["largest_net"] is not None:
-            print(f"Largest found after fees: {result['largest_net']:+.4f}%")
         return
 
     if options.depth and options.source != "binance":

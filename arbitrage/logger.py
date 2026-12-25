@@ -1,4 +1,4 @@
-"""Records live scans to a CSV file and summarises them."""
+"""Records live scans to a CSV file. study.py turns that file into results."""
 
 import csv
 import os
@@ -44,7 +44,7 @@ def recheck(row, source):
     try:
         quotes = get_quotes(source)
     except RatesUnavailable:
-        return   # left blank, so the report skips it
+        return   # left blank, so study.py skips it
     for kind, fee in (("gross", 0), ("net", row["fee"])):
         if kind + "_path" in row:
             path = row[kind + "_path"].split(">")
@@ -83,32 +83,3 @@ def log_prices(path, fee, every_seconds, days, source="binance"):
             print(now, row["status"], "before fees:", row.get("gross_percent", "none"),
                   "after fees:", row.get("net_percent", "none"))
             time.sleep(max(0, every_seconds - (time.time() - started)))
-
-
-def summarise(path):
-    with open(path, newline="", encoding="utf-8") as file:
-        rows = list(csv.DictReader(file))
-    good = [row for row in rows if row["status"] == "ok"]
-    if not good:
-        raise ValueError("the log has no successful scans yet")
-    gross = [row for row in good if row["gross_percent"]]
-    net = [row for row in good if row["net_percent"]]
-    checked = [row for row in good if row["gross_recheck_percent"]]
-    survived = [row for row in checked if float(row["gross_recheck_percent"]) > 0]
-    net_checked = [row for row in good if row["net_recheck_percent"]]
-    net_survived = [row for row in net_checked if float(row["net_recheck_percent"]) > 0]
-    return {
-        "first": good[0]["time_utc"],
-        "last": good[-1]["time_utc"],
-        "fees": sorted({float(row["fee"]) for row in good}),
-        "scans": len(good),
-        "failed": len(rows) - len(good),
-        "gross_share": 100 * len(gross) / len(good),
-        "net_share": 100 * len(net) / len(good),
-        "highest_break_even": max(float(row["break_even_percent"]) for row in good),
-        "rechecked": len(checked),
-        "survived": len(survived),
-        "net_rechecked": len(net_checked),
-        "net_survived": len(net_survived),
-        "largest_net": max((float(row["net_percent"]) for row in net), default=None),
-    }
