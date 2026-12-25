@@ -501,7 +501,7 @@ def draw_loop(art, trades, seats, rates, by_pair):
         quote = by_pair[frozenset((source, target))]
         label = f"{escape(source)} {price(rates[(source, target)])}{trend_mark(quote)}"
         a, b = seats.index(source), seats.index(target)
-        if (b - a) % count != 1 or count < 4:
+        if (b - a) % count not in (1, count - 1) or count < 4:
             # The trade that closes the loop cuts across the circle.
             points = bow(places[source], places[target], 0.35)
             art.strong += art.line(points, f'stroke-width="2.6" marker-end="url(#head{end})"')
@@ -509,15 +509,16 @@ def draw_loop(art, trades, seats, rates, by_pair):
             art.waiting.append((points, label, -8))
             continue
         start = seat_angle(a, count)
-        stop = start + 360 / count
+        turn = 1 if (b - a) % count == 1 else -1   # clockwise or not
+        stop = start + turn * 360 / count
         below = math.sin(math.radians((start + stop) / 2)) > 0
-        outer = arc(start + 7.4, stop - 9.2, RADIUS + 10)
+        outer = arc(start + 7.4 * turn, stop - 9.2 * turn, RADIUS + 10)
         art.strong += art.line(outer, f'stroke-width="6" marker-end="url(#big{end})"')
         art.pulses += art.line(outer, 'class="pulse" stroke-width="4"')
         art.write(arc(start, stop, RADIUS + 27), label, "rate", lift=12 if below else 0)
 
         # The same pair traded the other way: thin, inside, with a boxed label.
-        art.thin += art.line(arc(stop - 7.8, start + 8.6, RADIUS - 9),
+        art.thin += art.line(arc(stop - 7.8 * turn, start + 8.6 * turn, RADIUS - 9),
                              f'stroke-width="2" marker-end="url(#head{end})"')
         back = price(rates[(target, source)])
         half = min(16, (len(back) + 6) * 4.3 / (RADIUS - 34) * 57.3)

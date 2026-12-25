@@ -12,8 +12,9 @@ MOMENTS = 40    # ticks the demo plays before it starts again
 DOLLARS = {"USD": 1, "EUR": 1.0722, "GBP": 1.2543, "JPY": 1 / 149.25,
            "CHF": 1.1180, "AUD": 0.6522, "NZD": 0.6010, "CAD": 0.7335, "INR": 1 / 92.89}
 
-PAIRS = ["USD/INR", "USD/JPY", "EUR/USD", "EUR/INR", "GBP/USD", "GBP/INR", "JPY/INR", "EUR/JPY", "NZD/USD", "USD/CHF", "GBP/JPY", "EUR/GBP",
-         "GBP/NZD", "AUD/USD", "USD/CAD", "EUR/AUD", "GBP/CHF", "AUD/JPY", "AUD/CAD", "CHF/JPY"]
+PAIRS = ["USD/INR", "USD/JPY", "EUR/USD", "EUR/INR", "GBP/USD", "GBP/INR", "JPY/INR", "EUR/JPY",
+         "NZD/USD", "USD/CHF", "GBP/JPY", "EUR/GBP", "GBP/NZD", "AUD/USD", "USD/CAD", "EUR/AUD",
+         "GBP/CHF", "AUD/JPY", "AUD/CAD", "CHF/JPY"]
 
 HALF_SPREAD = 0.00004
 
