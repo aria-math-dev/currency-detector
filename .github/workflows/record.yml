@@ -4,9 +4,6 @@ name: Record real prices
 # Start it by hand: Actions > Record real prices > Run workflow.
 on:
   workflow_dispatch:
-  push:
-    branches: [industry]
-    paths: [.github/workflows/record.yml]
 
 permissions:
   contents: write

@@ -113,7 +113,7 @@ def draw_side(moments, answers, view_id):
             rows += '<tr><td class="group" colspan="2">Through the rupee' + "".join(
                 f'<tr><td class="way">{escape(" > ".join(loop["path"]))}<td>{both(loop, 2)}' for loop in answer.rupee)
         rows = rows or '<tr><td class="way">No loops in this market<td>'
-        profits.append(f'<table class="loss"><tr><th>Loop<th>Now, real fees{rows}</table>')
+        profits.append(f'<table class="loss"><tr><th>Loop<th>Now<br>real fees{rows}</table>')
     tabs = "".join(f'<label for="tab{i}">{name}</label>'
                    for i, name in enumerate(("Markets", "P&amp;L", "Watchlist")))
     rail = "".join(f'<a href="#{target}{view_id}" title="{name}" aria-label="{name}">'

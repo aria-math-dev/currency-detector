@@ -14,7 +14,9 @@ Finds loops of currency trades that end with more money than they started with, 
 
 None of them needs an account or a key.
 
-**Result:** the gaps are real, but you cannot collect them from here. In ten minutes of live Binance prices at a 0.01% fee, 214 gaps promised at least one cent each, $5.84 together. Pretend trades with no delay collected $5.81. With 10 ms per order they lost $2.18, because the price was often gone halfway around. No loop in that time would have survived a fee of 0.04% per trade, and an ordinary Binance account pays 0.1%. So the map shows both: the best loop at the chosen fee, and three of the best loops with real fees, which stay in place all the time. Green is a profit, red is a loss, and every arrow has its rate.
+**Result:** the gaps are real, but they only pay if trading is free. In 30 days of real Binance trades (187 million), the best loop of 3 trades was tried again one second later: +0.007% on average without a fee, −0.008% at a fee of 0.01%, and −0.37% at the 0.1% that an ordinary account pays.
+
+The map shows both sides: the best loop at the chosen fee, and three of the best loops with real fees, which stay in place all the time. Green is a profit, red is a loss, and every arrow has its rate.
 
 **C++** does the searching: about 0.2 microseconds from a new price to the best loop of up to 4 trades that uses it, and about 40 for the best loops of any length. **Python** downloads prices, draws the screen and studies the results, using only its standard library. No JavaScript.
 
@@ -31,6 +33,7 @@ python main.py watch --fee 0.0001 --minutes 5 # time every gap and pretend to tr
 python main.py record                        # record real prices for the public page (needs build)
 python main.py delay                         # how late an order from this computer would be
 python main.py log --days 7 --every 5        # record live prices
+python main.py history --days 30             # look for loops in weeks of real trades (needs build)
 python main.py study                         # turn the recording into results on the screen
 python benchmark.py                          # speed measurements (needs g++)
 python -m unittest                           # tests
@@ -82,20 +85,32 @@ Five minutes of live Binance prices, 25 December 2026, 07:53 to 07:58 UTC: 514,6
 | 0.01% | 50.8% of scans | 42.8% of the time |
 | 0.02% or more | 0% of scans | |
 
-**Could you have taken the money?** Each gap that promised at least one cent was traded on paper, with at most $1,000, choosing the loop with the most dollars and not the highest percentage. Results in dollars, all on 25 December 2026:
+**Would it have paid?** Binance publishes every past trade and says who was in a hurry, so the bid and the ask can be read from it. `python main.py history` looks for seconds in which all three trades of a loop really happened at prices that pay, and then tries the same loop one second later. 25 November to 24 December 2026, 97 pairs:
+
+| Fee per trade | Seconds in which a loop paid | Tried one second later | Tries that won | Average per try |
+|---|---|---|---|---|
+| 0% | 68.3% | 258,304 | 69.5% | +0.0069% |
+| 0.01% | 16.5% | 49,911 | 50.2% | −0.0077% |
+| 0.02% | 1.67% | 5,349 | 15.0% | −0.0517% |
+| 0.05% | 0.148% | 668 | 11.2% | −0.1822% |
+| 0.1% | 0.0255% | 160 | 9.4% | −0.3662% |
+
+This finds too many loops rather than too few, because prices can move within a second. The page has the newest version of this table.
+
+**Could you have taken the money?** On live prices, each gap that promised at least one cent was traded on paper at a fee of 0.01%, with at most $1,000, choosing the loop with the most dollars and not the highest percentage. Results in dollars, all on 25 December 2026:
 
 | Start, UTC | Minutes | Gaps | Orders | 0 ms | 10 ms | 50 ms | 200 ms |
 |---|---|---|---|---|---|---|---|
-| 10:17 | 5 | 43 | one after the other | +0.89 | −0.59 | −1.05 | −2.31 |
-| | | | all at once | +0.89 | −2.29 | −3.62 | −4.49 |
-| 10:17 | 10 | 214 | one after the other | +5.81 | −2.18 | −5.47 | −7.40 |
-| | | | all at once | +5.84 | −7.27 | −14.02 | −18.96 |
-| 10:29 | 5 | 490 | one after the other | +18.45 | −0.68 | −8.07 | −13.86 |
-| | | | all at once | +18.46 | −6.36 | −19.81 | −35.05 |
+| 10:17 | 10 | 80 | one after the other | +1.86 | −1.60 | −2.70 | −2.45 |
+| | | | all at once | +1.87 | −3.37 | −6.32 | −6.57 |
+| 12:20 | 10 | 124 | one after the other | +2.35 | +1.19 | +1.12 | +0.93 |
+| | | | all at once | +2.35 | +1.62 | +1.02 | +0.73 |
+| 12:38 | 5 | 14 | one after the other | +0.21 | −0.29 | −0.84 | −0.29 |
+| | | | all at once | +0.21 | −0.56 | −1.32 | −0.65 |
 
-The first two runs came from different machines and partly overlap. Two more checks went the same way, with one exception: in one minute at about 10:30, orders 101 ms late earned $0.09. Probably luck: 10, 50 and 200 ms all lost in that same minute. Sending all orders at once is faster, but it loses more: when one price is gone, the other trades have already been made.
+The second run made money even with a delay: one loop through the Turkish lira, TRX and the yen stayed open for minutes. So single runs prove little, and the 30 days above count for more. An ordinary account would have lost in all three, because it pays ten times this fee.
 
-Earlier runs that day had the same signs. Their amounts are left out, because the pretend trader then sold stuck coins by the first way it found, and lost more than it had to. Now it takes the cheapest one.
+Earlier versions of this page showed larger amounts, both up and down. The pretend trader then took the same offer again whenever a gap closed and reopened within milliseconds. Now it takes each offer once.
 
 How a pretend trade works:
 
