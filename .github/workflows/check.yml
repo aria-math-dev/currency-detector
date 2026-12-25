@@ -46,11 +46,9 @@ jobs:
           grep -q "LIVE RATE FEED" screen.html
           # The moving page never ends, so stop it after 20 seconds and look for a third update.
           curl --silent --max-time 20 -o stream.html "http://127.0.0.1:8000/?source=binance" || true
-          echo "size $(wc -c < stream.html), screens $(grep -o 'class="view flow"' stream.html | wc -l), rates: $(grep -o '[0-9,]* prices/s' stream.html | tr '\n' ' ')"
           grep -q 'id="view2"' stream.html
           grep -q 'prices/s' stream.html   # the prices came from the stream, not from asking
       - name: Watch every price for two minutes
-        if: always()
         run: |
           set -o pipefail
           python3 main.py build

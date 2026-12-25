@@ -109,6 +109,14 @@ class StreamTests(unittest.TestCase):
         with self.assertRaises(ConnectionError):
             WebSocket(self.serve([], honest=False).url)
 
+    def test_a_connection_without_prices_counts_as_broken(self):
+        server = self.serve([frame(b"", kind=9), 0.05, frame(b"", kind=9), 1.0])
+        clock = iter(range(0, 10_000, 40))   # every look at the clock is 40 seconds later
+        with patch("arbitrage.stream.fetch_binance", side_effect=lambda: fresh()), \
+                patch("arbitrage.stream.time.monotonic", side_effect=lambda: next(clock)):
+            with self.assertRaisesRegex(ConnectionError, "no prices are coming"):
+                PriceStream(server.url).follow()
+
     def test_prices_arrive_and_a_lost_connection_comes_back(self):
         server = self.serve([price("AB", 2, 2.1), price("AB", 0, 0), price("ZZ", 9, 9), 0.4],
                             [price("BC", 3, 3.1), 3.0])
@@ -118,7 +126,7 @@ class StreamTests(unittest.TestCase):
             self.addCleanup(stream.stop)
             self.assertIsNone(PriceStream(server.url).quotes())   # not started
             self.assertTrue(wait_for(lambda: (stream.quotes() or fresh())[0]["bid"] == 2))
-            self.assertIn("ab@bookTicker".lower(), server.requests[0].lower())
+            self.assertIn("streams=ab@bookTicker/bc@bookTicker/ac@bookTicker ", server.requests[0])
             self.assertTrue(wait_for(lambda: stream.quotes() is None))              # cut off
             self.assertTrue(wait_for(lambda: (stream.quotes() or fresh())[1]["bid"] == 3))
             # The first connection's price is gone: the list was fetched again.

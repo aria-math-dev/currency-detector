@@ -157,7 +157,8 @@ class PriceStream:
         pairs = [(quote["base"], quote["quote"]) for quote in fetch_binance()]
         if not pairs:
             raise ValueError("Binance sent no pairs")
-        names = "/".join(f"{base}{quote}@bookTicker".lower() for base, quote in pairs)
+        # The symbol must be lower case, but the T in bookTicker must not be.
+        names = "/".join(f"{(base + quote).lower()}@bookTicker" for base, quote in pairs)
         self.websocket = WebSocket(self.url + names)
         try:
             # Prices are fetched after connecting, so a change can not slip in between:
@@ -170,10 +171,15 @@ class PriceStream:
             if self.on_connect:
                 self.on_connect([dict(quote) for quote in quotes])
             self.connected = True
+            last_price = time.monotonic()
             for message in self.websocket.messages():
                 self.heard = time.monotonic()
                 if message is not None:
                     self.take(json.loads(message)["data"])
+                    last_price = self.heard
+                elif self.heard - last_price > SILENCE_LIMIT:
+                    # Only pings arrive. Among this many pairs, some price always moves.
+                    raise ConnectionError("connected, but no prices are coming")
         finally:
             self.websocket.close()
 
