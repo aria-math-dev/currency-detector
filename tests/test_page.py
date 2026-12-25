@@ -89,14 +89,18 @@ class PageTests(unittest.TestCase):
 
     def test_the_map_shows_profit_and_loss_together(self):
         screen = view(load_file("snapshot"), 0)
-        self.assertRegex(screen, r'Best loop, no fee: <b class="up">profit \+')
-        self.assertRegex(screen, r' &gt; [A-Z]+, real fees: <b class="down">loss \u2212')
-        second = screen.split('class="glow real"')[1].split("</g>")[0]
-        self.assertIn('stroke="var(--down)"', second)
-        self.assertGreaterEqual(second.count("stroke-dasharray"), 3)
-        self.assertEqual(screen.count('class="glow real"'), 3)
-        self.assertRegex(screen, r'class="sum"[^>]*--up\)">\+\d')
-        self.assertRegex(screen, r'class="sum"[^>]*--down\)">\u2212\d')
+        self.assertIn("Best loop now, no fee", screen)
+        self.assertRegex(screen, r'<dt>Profit, no fee</dt><dd><span class="up">\+\d')
+        self.assertRegex(screen, r'<dt>Loss, real fees</dt><dd><span class="down">\u2212\d')
+        self.assertRegex(screen, r' &gt; [A-Z]+: <b class="down">loss \u2212')
+        losing = [part.split("</g>")[0] for part in screen.split('class="glow real"')[1:]]
+        self.assertEqual(len(losing), 3)
+        self.assertIn('stroke="var(--down)"', losing[0])
+        # Every red arrow is solid and has its rate, just like the green ones.
+        self.assertNotIn("stroke-dasharray", "".join(losing))
+        arrows = sum(part.count("marker-end") for part in losing)
+        self.assertGreaterEqual(arrows, 5)
+        self.assertEqual(screen.count('<text class="thin down"'), arrows)
 
     def test_losing_loops_stay_on_the_map(self):
         quotes, past = load_file("snapshot"), Past()
@@ -108,7 +112,7 @@ class PageTests(unittest.TestCase):
         second = live_update("all", 1, quotes, 0, past)
         self.assertEqual(past.steady, kept)
         for path in kept:
-            name = " &gt; ".join(path) + ", real fees"
+            name = " &gt; ".join(path) + ": <b class"
             self.assertIn(name, first)
             self.assertIn(name, second)
 

@@ -14,7 +14,7 @@ Finds loops of currency trades that end with more money than they started with, 
 
 None of them needs an account or a key.
 
-**Result:** the gaps are real, but you cannot collect them from here. In ten minutes of live Binance prices at a 0.01% fee, 214 gaps promised at least one cent each, $5.84 together. Pretend trades with no delay collected $5.81. With 10 ms per order they lost $2.18, because the price was often gone halfway around. No loop in that time would have survived a fee of 0.04% per trade, and an ordinary Binance account pays 0.1%. So the map shows both: solid for the best loop at the chosen fee, dashed for three loops that are usually the best with real fees and stay in place all the time, green for a profit and red for a loss.
+**Result:** the gaps are real, but you cannot collect them from here. In ten minutes of live Binance prices at a 0.01% fee, 214 gaps promised at least one cent each, $5.84 together. Pretend trades with no delay collected $5.81. With 10 ms per order they lost $2.18, because the price was often gone halfway around. No loop in that time would have survived a fee of 0.04% per trade, and an ordinary Binance account pays 0.1%. So the map shows both: the best loop at the chosen fee, and three loops that are usually the best with real fees and stay in place all the time. Green is a profit, red is a loss, and every arrow has its rate.
 
 **C++** does the searching: about 0.2 microseconds from a new price to the best loop of up to 4 trades that uses it, and about 40 for the best loops of any length. **Python** downloads prices, draws the screen and studies the results, using only its standard library. No JavaScript.
 

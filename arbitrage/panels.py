@@ -249,10 +249,11 @@ def status_numbers(answer, quotes, fee):
     else:
         best = answer.ranked[0]
         numbers = []
-        for fees, gain in ((fee_words(fee), best["profit_percent"]), ("real fees", best["real_percent"])):
-            money = in_dollars(best, gain, quotes)
-            numbers.append((f"{'Profit' if gain > 0 else 'Loss'}, {fees}",
-                            f'<span class="{colour(gain)}">{percent(gain, 3)}</span> ({draw_gain(gain, money)})'))
+        for fees, loop in [(fee_words(fee), best)] + [("real fees", loop) for loop in answer.steady[:1]]:
+            gain = loop["profit_percent"]
+            numbers.append((f"{'Profit' if gain > 0 else 'Loss'}, {fees}", f'<span class="{colour(gain)}">'
+                            f'{percent(gain, 3)}</span> ({draw_gain(gain, in_dollars(loop, gain, quotes))})'))
+        money = in_dollars(best, 0, quotes)
         if money:
             numbers.append(("Most In", f"${cash(money[0])}"))
     numbers.append(("Break-even", number(answer.limit * 100, 3) + "%"))
@@ -263,12 +264,11 @@ def draw_key(answer, quotes, fee):
     """What the loops on the map are: the best at the chosen fee, and the steady ones with real fees."""
     if not answer.ranked:
         return ""
-    parts = [("", f"Best loop, {fee_words(fee)}", answer.ranked[0])]
-    parts += [(" dashed", escape(" > ".join(loop["path"])) + ", real fees", loop) for loop in answer.steady]
-    key = ""
-    for kind, name, loop in parts:
+    tone = colour(answer.ranked[0]["profit_percent"])
+    key = f'<span><i class="{tone} wide"></i>Best loop now, {fee_words(fee)}</span>'
+    for loop in answer.steady:
         gain = loop["profit_percent"]
-        key += (f'<span><i class="{colour(gain)}{kind}"></i>{name}: <b class="{colour(gain)}">'
+        key += (f'<span><i class="{colour(gain)}"></i>{escape(" > ".join(loop["path"]))}: <b class="{colour(gain)}">'
                 f"{'profit' if gain > 0 else 'loss'} {percent(gain, 3)}</b> "
                 f"({draw_gain(gain, in_dollars(loop, gain, quotes))})</span>")
     return f'<div class="key">{key}</div>'
