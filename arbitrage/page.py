@@ -1,7 +1,12 @@
 """Draws the trading screen as one HTML page. No JavaScript: Python does the work.
 
-saved_page()  a file with several ready-made views, for hosting without a server
-live_page()   one view, made fresh for each request to the REST server
+saved_page()    a file with several ready-made views, for hosting without a server
+live_page()     one view, made fresh for a request to the REST server
+live_start()    the top of a page that never ends, followed by a live_update()
+                every few seconds; each update hides the one before it
+
+How it moves: the simulated market is worked out tick by tick in advance, and
+CSS shows each tick in turn. See turns().
 """
 
 import math
@@ -11,6 +16,7 @@ from arbitrage.detector import (all_profitable_loops, break_even_fee, describe_l
                                 find_arbitrage, reprice)
 from arbitrage.graph import build_edges
 from arbitrage.rates import get_quotes
+from arbitrage.simulate import MOMENTS, SERIES, STEPS, make_forex
 from arbitrage.study import length_of, load_study
 
 # source: (menu text, title of the rate feed)
@@ -20,6 +26,7 @@ SOURCES = {"forex": ("Simulated forex", "SIMULATED RATE FEED"),
            "sample": ("Small example", "EXAMPLE RATE FEED")}
 
 PAPER_EQUITY = 100_000   # pretend dollars, only used with simulated prices
+TICK = 1.2                # seconds each tick of the simulated market is shown
 MAX_DRAWN = 8            # more currencies than this and the labels cover each other
 
 STYLE = """
@@ -33,7 +40,7 @@ a{color:inherit;text-decoration:none}label,summary{cursor:pointer}.up{color:var(
 .panel,.menu,.feed,.side,.chart,.desk,.loops{background:var(--panel);border:1px solid var(--line);border-radius:4px}
 details{position:relative}summary{list-style:none;display:flex;align-items:center;gap:12px}summary::-webkit-details-marker{display:none}
 .menu{border-top-left-radius:16px}.menu,.feed{background:var(--head)}
-.menu summary{height:50px;padding:0 16px;color:var(--soft)}.menu summary::after{content:"";width:8px;height:8px;border:solid var(--soft);border-width:0 1.5px 1.5px 0;transform:rotate(45deg) translateY(-3px);margin-left:auto}
+.menu summary,a.menu{display:flex;align-items:center;gap:12px;height:50px;padding:0 16px;color:var(--soft)}.menu summary::after,a.menu::after{content:"";width:8px;height:8px;border:solid var(--soft);border-width:0 1.5px 1.5px 0;transform:rotate(45deg) translateY(-3px);margin-left:auto}
 .burger{width:20px;height:15px;border:solid #c3c7d0;border-width:2px 0;background:linear-gradient(#c3c7d0,#c3c7d0) center/100% 2px no-repeat}
 .drop{position:absolute;z-index:3;top:calc(100% + 4px);right:0;min-width:210px;background:var(--head);border:1px solid #3a404d;border-radius:4px;padding:6px;display:grid}.menu .drop{left:0}
 .pick{display:flex;align-items:center;min-height:40px;padding:0 10px;border-radius:3px}.pick:hover{background:#333845}.pick.on{color:var(--up)}
@@ -41,16 +48,28 @@ details{position:relative}summary{list-style:none;display:flex;align-items:cente
 button{font:inherit;height:40px;padding:0 14px;background:#3a404d;color:var(--ink);border:0;border-radius:3px;cursor:pointer}
 .feed{display:flex;align-items:center;height:52px;overflow-x:auto;white-space:nowrap;font-size:22px;padding:0 4px;scrollbar-width:none}
 .feed>*{flex:none;padding:0 16px;line-height:1.25}.feed>*+*{border-left:1px solid #5a606d}.feed b{font-weight:500}
-.side{position:sticky;top:8px;display:flex;flex-direction:column;height:calc(100vh - 76px);min-height:560px;overflow:hidden}.side>input{position:absolute;opacity:0;pointer-events:none}
+.side{position:sticky;top:8px;display:flex;flex-direction:column;height:calc(100vh - 76px);min-height:560px;overflow:hidden}
 .tabs{display:flex;flex:none;height:46px;border-bottom:1px solid var(--line);text-transform:uppercase;font-size:16px;color:var(--soft)}
 .tabs label{display:flex;align-items:center;padding:0 13px;border-bottom:3px solid transparent;margin-bottom:-1px}
 .inner{flex:1;min-height:0;display:grid;grid-template-columns:46px minmax(0,1fr)}
 .rail{border-right:1px solid var(--line)}.rail a{height:50px;display:grid;place-items:center;color:var(--soft);border-left:3px solid transparent}.rail a:first-child{color:var(--up);border-color:var(--up);background:var(--head)}.rail a:hover{color:var(--ink)}
 .rail svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.5}
 .tab{display:none;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#3d4350 transparent}
-.side>input:nth-of-type(1):checked~.inner .t1,.side>input:nth-of-type(2):checked~.inner .t2,.side>input:nth-of-type(3):checked~.inner .t3{display:block}
-.side>input:nth-of-type(1):checked~.tabs :nth-child(1),.side>input:nth-of-type(2):checked~.tabs :nth-child(2),.side>input:nth-of-type(3):checked~.tabs :nth-child(3){color:var(--up);border-color:var(--up)}
-.side>input:focus-visible~.tabs{outline:2px solid var(--up);outline-offset:-2px}
+#tab0:checked~.view .t1,#tab1:checked~.view .t2,#tab2:checked~.view .t3{display:block}
+#tab0:checked~.view .tabs :nth-child(1),#tab1:checked~.view .tabs :nth-child(2),#tab2:checked~.view .tabs :nth-child(3){color:var(--up);border-color:var(--up)}
+#tab0:focus-visible~.view .tabs,#tab1:focus-visible~.view .tabs,#tab2:focus-visible~.view .tabs,#hold:focus-visible~.view .hold{outline:2px solid var(--up);outline-offset:-2px}
+body>input{position:fixed;top:0;opacity:0;pointer-events:none}
+.turns{display:grid}span.turns{display:inline-grid}.turns>*{grid-area:1/1;visibility:hidden}
+.turns>*,.scene{animation:turn PLAYs step-end infinite;animation-delay:calc(var(--i)*TICKs)}.scene{visibility:hidden}
+@keyframes turn{0%{visibility:visible}PART%,100%{visibility:hidden}}
+.rise{--hit:#5ee08a66}.fall{--hit:#e0605c66}span.rise,span.fall{border-radius:2px;animation:hit .9s ease-out}
+.turns>.rise,.turns>.fall{animation:turn PLAYs step-end infinite,hits PLAYs linear infinite;animation-delay:calc(var(--i)*TICKs)}
+@keyframes hit{from{background:var(--hit)}}@keyframes hits{0%{background:var(--hit)}FADE%,100%{background:transparent}}
+.strip{animation:slide PLAYs linear infinite}@keyframes slide{to{transform:translateX(var(--go))}}
+.bars{overflow:hidden}.bars .strip{display:flex;flex:none;gap:1.5px;width:var(--wide)}
+.pulse{fill:none;stroke:#effff4;stroke-linecap:round;stroke-dasharray:7 200;animation:run 1.2s linear infinite}@keyframes run{from{stroke-dashoffset:7}to{stroke-dashoffset:-100}}
+#hold:checked~.view *{animation-play-state:paused!important}.hold .go,#hold:checked~.view .hold .stop{display:none}#hold:checked~.view .hold .go{display:inline}
+.flow .side{position:static;height:auto}
 table{border-collapse:collapse;width:100%}th{font-weight:400;font-size:13px;color:var(--soft);text-transform:uppercase}
 .side table{table-layout:fixed}.side td,.side th{height:36px;padding:0 6px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--line)}.side tr>:first-child{text-align:left;padding-left:12px}.side tr>:last-child{width:66px;padding-right:10px}
 .side td{font-size:16px}.side th,.side .group{background:var(--head);height:40px}.side .group{color:var(--soft);text-transform:uppercase;font-size:15px}.side .way{white-space:normal;font-size:14px;padding-block:8px}.side .loss tr>:last-child{width:86px}
@@ -59,19 +78,24 @@ main{display:grid;gap:8px}.charts{display:grid;grid-template-columns:1fr 1fr;gap
 .plot{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;height:62px;margin-top:6px}
 .bars{display:flex;gap:1.5px;background:linear-gradient(var(--line) 1px,transparent 1px) 0 0/100% 33.3%}.bars i{flex:1;position:relative}.bars b{position:absolute;left:0;right:0;min-height:1px}
 .axis{display:flex;flex-direction:column;justify-content:space-between;font-size:12px;line-height:1;color:var(--soft)}
-.status{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:7px 12px;border-bottom:1px solid var(--line);font-size:17px}
-.status dl{display:flex;flex-wrap:wrap;margin:0 auto 0 0}.status dl div{display:flex;gap:6px;line-height:1.2;margin-block:4px}.status dl div+div{border-left:1px solid #5a606d;padding-left:13px;margin-left:13px}
+.status{display:flex;align-items:center;gap:6px;padding:7px 12px;border-bottom:1px solid var(--line);font-size:17px}
+.status>:first-child{flex:1}.status>:not(:first-child){flex:none}.status dl{display:flex;flex-wrap:wrap;margin:0}.status dl div{display:flex;gap:6px;line-height:1.2;margin-block:4px}.status dl div+div{border-left:1px solid #5a606d;padding-left:13px;margin-left:13px}
 dt{color:#b9bdc7}dt::after{content:":"}dd{margin:0;font-weight:700}
-.fee summary,.hold{display:flex;align-items:center;height:32px;padding:0 14px;border-radius:4px;background:#343a48;font-size:15px}
+.fee summary,.hold{display:flex;align-items:center;cursor:pointer;height:32px;padding:0 14px;border-radius:4px;background:#343a48;font-size:15px}.hold.on{color:var(--up)}
 .graph{background:linear-gradient(#262b35 1px,transparent 1px) 0 0/100% 98px,linear-gradient(90deg,#262b35 1px,transparent 1px) 60px 0/166px 100%}
 .graph svg{display:block;width:100%;max-width:980px;margin:auto}.graph text{text-anchor:middle;fill:var(--ink)}
 .graph .thin{fill:#c0c4cd;font-size:14.5px;paint-order:stroke;stroke:var(--panel);stroke-width:4px}.graph .rate{font-size:16.5px}.graph .name{font-size:19px}
 .glow{filter:drop-shadow(0 0 6px color-mix(in srgb,var(--tone) 75%,transparent))}
 .note{color:var(--soft);margin:0;padding:10px 14px}
 .loops{overflow-x:auto}.loops td,.loops th{padding:9px 14px;text-align:right;white-space:nowrap;border-top:1px solid var(--line)}.loops tr>:first-child{text-align:left}.loops h2{padding:10px 14px}.pairs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:0 24px;align-items:start}.pairs td{white-space:normal}
-@media(max-width:860px){.view{grid-template-columns:minmax(0,1fr)}.side{order:9;position:static;height:auto}.rail{display:none}.inner{display:block}.fee .drop{right:auto;left:0}.status dl{gap:0 20px}.status dl div+div{border:0;padding:0;margin-left:0}}
+@media(max-width:860px){.view{grid-template-columns:minmax(0,1fr)}.side{order:9;position:static;height:auto}.rail{display:none}.inner{display:block}.fee .drop{right:auto;left:0}.status{flex-wrap:wrap}.status>:first-child{flex:1 0 100%}.status dl{gap:0 20px}.status dl div+div{border:0;padding:0;margin-left:0}}
+@media(prefers-reduced-motion:reduce){.pulse{display:none}.strip{animation-timing-function:steps(MOMENTS)}}
 @media(max-width:560px){.charts{grid-template-columns:minmax(0,1fr)}.feed{font-size:18px}.graph .thin,.graph .box{display:none}.graph .rate{font-size:27px}.graph .name{font-size:23px}.fee summary,.hold{height:44px}}
 """
+
+STYLE = (STYLE.replace("PLAY", f"{TICK * MOMENTS:g}").replace("TICK", f"{TICK:g}")
+         .replace("PART", f"{100 / MOMENTS:g}").replace("FADE", f"{75 / MOMENTS:g}")
+         .replace("MOMENTS", str(MOMENTS)))
 
 # Shared fade under the small price lines.
 FADES = ('<svg width="0" height="0" style="position:absolute" aria-hidden="true">'
@@ -113,6 +137,42 @@ def colour(value):
     return "down"
 
 
+def price(value):
+    """Five meaningful digits, zeros kept, so a changing price does not jump about."""
+    return f"{value:,.{max(0, 4 - math.floor(math.log10(value)))}f}"
+
+
+def middle_price(quote):
+    return (quote["bid"] + quote["ask"]) / 2
+
+
+def turns(pieces, tag="div"):
+    """Show several versions of one piece of the page in turn, one per tick.
+
+    They are stacked in the same place. CSS makes number i visible at tick i.
+    """
+    if all(piece == pieces[0] for piece in pieces):
+        return pieces[0]
+    parts = "".join(f'<{tag} style="--i:{i}">{piece}</{tag}>' for i, piece in enumerate(pieces))
+    return f'<{tag} class="turns">{parts}</{tag}>'
+
+
+def price_turns(moments, place):
+    """The price of one pair at every tick. It flashes green or red when it moves."""
+    pieces = ""
+    for i, quotes in enumerate(moments):
+        quote = quotes[place]
+        now, last = middle_price(quote), quote.get("last")
+        change = day_change(quote)
+        tone = colour(change) if change is not None else ""
+        if last is not None and price(now) != price(last):
+            tone += " rise" if now > last else " fall"
+        if len(moments) == 1:
+            return f'<span class="{tone}">{price(now)}</span>'
+        pieces += f'<span class="{tone}" style="--i:{i}">{price(now)}</span>'
+    return f'<span class="turns">{pieces}</span>'
+
+
 def day_change(quote):
     """Percent change since the price 24 hours ago, or None if not known."""
     if "open" not in quote:
@@ -139,80 +199,88 @@ def draw_day(quote):
 
 # ---------- side panel
 
-def draw_line(prices):
-    """Filled line of recent prices, green if they rose and red if they fell."""
+def draw_line(prices, shown=None):
+    """Filled line of recent prices, green if they rose and red if they fell.
+
+    With shown, prices holds more than fits: the line slides left as time passes.
+    """
+    shown = shown or len(prices)
     low, high = min(prices), max(prices)
     size = (high - low) or 1
-    points = " ".join(f"{48 * i / (len(prices) - 1):.1f},{19 - 16 * (price - low) / size:.1f}"
-                      for i, price in enumerate(prices))
+    step = 48 / (shown - 1)
+    points = " ".join(f"{step * i:.1f},{19 - 16 * (value - low) / size:.1f}" for i, value in enumerate(prices))
     tone = colour(prices[-1] - prices[0])
-    return (f'<svg class="mini" viewBox="0 0 48 22" aria-hidden="true">'
-            f'<polygon points="0,22 {points} 48,22" fill="url(#fade-{tone})"/>'
-            f'<polyline points="{points}" fill="none" stroke="var(--{tone})" stroke-width="1.4"/></svg>')
+    end = step * (len(prices) - 1)
+    line = (f'<polygon points="0,22 {points} {end:.1f},22" fill="url(#fade-{tone})"/>'
+            f'<polyline points="{points}" fill="none" stroke="var(--{tone})" stroke-width="1.4"/>')
+    if len(prices) > shown:
+        line = f'<g class="strip" style="--go:{-step * MOMENTS:.1f}px">{line}</g>'
+    return f'<svg class="mini" viewBox="0 0 48 22" aria-hidden="true">{line}</svg>'
 
 
-def draw_pairs(quotes):
+def draw_pairs(moments, places):
+    """Table rows for the pairs at these places in the list of quotes."""
     rows = ""
-    for quote in quotes:
-        change = day_change(quote)
-        tone = "" if change is None else f' class="{colour(change)}"'
-        if "history" in quote:
+    for place in places:
+        quote = moments[0][place]
+        if len(moments) > 1:
+            picture = draw_line(SERIES[f"{quote['base']}/{quote['quote']}"]["close"], STEPS)
+        elif "history" in quote:
             picture = draw_line(quote["history"]["close"])
-        elif change is not None:
+        elif day_change(quote) is not None:
             picture = draw_day(quote)
         else:
             picture = number((quote["ask"] / quote["bid"] - 1) * 100, 2) + "%"
         rows += (f"<tr><td>{escape(quote['base'])}&gt;{escape(quote['quote'])}"
-                 f"<td{tone}>{number((quote['bid'] + quote['ask']) / 2, 5)}<td>{picture}")
+                 f"<td>{price_turns(moments, place)}<td>{picture}")
     return rows
 
 
 def pairs_in_loop(quotes, path):
-    """Quotes traded by the loop, in trade order."""
+    """Places in the list of the pairs traded by the loop, in trade order."""
     found = []
     for i in range(len(path) - 1 if path else 0):
-        for quote in quotes:
-            if {quote["base"], quote["quote"]} == {path[i], path[i + 1]} and quote not in found:
-                found.append(quote)
+        for place, quote in enumerate(quotes):
+            if {quote["base"], quote["quote"]} == {path[i], path[i + 1]} and place not in found:
+                found.append(place)
     return found
 
 
-def draw_side(quotes, path, loops, view_id):
-    watched = pairs_in_loop(quotes, path)
+def draw_side(moments, answers, view_id):
+    quotes = moments[0]
     head = "<tr><th>Pair<th>Price<th>"
     if "history" not in quotes[0] and day_change(quotes[0]) is None:
         head += "Spread"
-    first, rest = quotes[:8], quotes[8:]
-    markets = head + draw_pairs(first)
+    everything = range(len(quotes))
+    # The watchlist follows the first loop that shows up.
+    path = next((answer.path for answer in answers if answer.path), None)
+    watched = pairs_in_loop(quotes, path)
+    markets = head + draw_pairs(moments, everything[:8])
     if watched:
-        markets += f'<tr><td class="group" colspan="3">Watchlist{draw_pairs(watched)}'
-    if rest:
-        markets += f'<tr><td class="group" colspan="3">More pairs{draw_pairs(rest)}'
-    profits = "".join(f'<tr><td class="way">{escape(" > ".join(loop["path"]))}'
-                      f'<td class="up">{percent(loop["profit_percent"], 3)}' for loop in loops)
-    if not profits:
-        profits = '<tr><td class="way">No loop pays at this fee<td>'
-    tabs = radios = ""
-    for i, name in enumerate(("Markets", "P&amp;L", "Watchlist")):
-        checked = " checked" if i == 0 else ""
-        radios += f'<input type="radio" name="tab{view_id}" id="tab{view_id}-{i}" aria-label="{name}"{checked}>'
-        tabs += f'<label for="tab{view_id}-{i}">{name}</label>'
+        markets += f'<tr><td class="group" colspan="3">Watchlist{draw_pairs(moments, watched)}'
+    if len(quotes) > 8:
+        markets += f'<tr><td class="group" colspan="3">More pairs{draw_pairs(moments, everything[8:])}'
+    profits = []
+    for answer in answers:
+        rows = "".join(f'<tr><td class="way">{escape(" > ".join(loop["path"]))}'
+                       f'<td class="up">{percent(loop["profit_percent"], 3)}' for loop in answer.loops)
+        rows = rows or '<tr><td class="way">No loop pays right now<td>'
+        profits.append(f'<table class="loss"><tr><th>Loop<th>Profit{rows}</table>')
+    tabs = "".join(f'<label for="tab{i}">{name}</label>'
+                   for i, name in enumerate(("Markets", "P&amp;L", "Watchlist")))
     rail = "".join(f'<a href="#{target}{view_id}" title="{name}" aria-label="{name}">'
                    f'<svg viewBox="0 0 20 20"><path d="{shape}"/></svg></a>' for target, name, shape in ICONS)
-    return (f'<aside class="side">{radios}<div class="tabs">{tabs}</div><div class="inner">'
+    return (f'<aside class="side"><div class="tabs">{tabs}</div><div class="inner">'
             f'<nav class="rail" aria-label="Sections">{rail}</nav>'
             f'<div class="tab t1" tabindex="0" aria-label="Markets"><table>{markets}</table></div>'
-            f'<div class="tab t2"><table class="loss"><tr><th>Loop<th>Profit{profits}</table></div>'
-            f'<div class="tab t3"><table>{head}{draw_pairs(watched)}</table></div></div></aside>')
+            f'<div class="tab t2">{turns(profits)}</div>'
+            f'<div class="tab t3"><table>{head}{draw_pairs(moments, watched)}</table></div></div></aside>')
 
 
-def draw_feed(quotes, title):
+def draw_feed(moments, title):
     items = f"<b>{title}</b>"
-    for quote in quotes[:14]:
-        change = day_change(quote)
-        tone = "" if change is None else f' class="{colour(change)}"'
-        items += (f'<span>{escape(quote["base"])}/{escape(quote["quote"])} '
-                  f'<span{tone}>{number((quote["bid"] + quote["ask"]) / 2, 5)}</span></span>')
+    for place, quote in enumerate(moments[0][:14]):
+        items += f'<span>{escape(quote["base"])}/{escape(quote["quote"])} {price_turns(moments, place)}</span>'
     return f'<div class="feed" tabindex="0" aria-label="Rates">{items}</div>'
 
 
@@ -225,15 +293,20 @@ def short(value):
     return number(value, 3)
 
 
-def draw_volume(quote):
-    """Traded value per half hour. Green when the price rose in it, red when it fell."""
-    close, volume = quote["history"]["close"], quote["history"]["volume"]
+def draw_volume(quote, moving):
+    """Traded value over time. Green when the price rose in that step, red when it fell."""
+    name = f"{quote['base']}/{quote['quote']}"
+    history = SERIES[name] if moving else quote["history"]
+    close, volume = history["close"], history["volume"]
     top = max(volume) or 1
     bars = ""
     for i, value in enumerate(volume):
         tone = "up" if i == 0 or close[i] >= close[i - 1] else "down"
-        bars += (f'<i><b style="bottom:0;height:{100 * value / top:.1f}%;background:var(--bar-{tone})"></b></i>')
-    return (f'<section class="chart"><h2>{escape(quote["base"])}/{escape(quote["quote"])} volume trend</h2>'
+        bars += f'<i><b style="bottom:0;height:{100 * value / top:.0f}%;background:var(--bar-{tone})"></b></i>'
+    if moving:
+        bars = (f'<div class="strip" style="--wide:{100 * len(volume) / STEPS:.2f}%;'
+                f'--go:{-100 * MOMENTS / len(volume):.3f}%">{bars}</div>')
+    return (f'<section class="chart"><h2>{escape(name)} volume trend</h2>'
             f'<div class="plot"><div class="bars" aria-hidden="true">{bars}</div>'
             f'<div class="axis"><span>{short(top)}</span><span>{short(top / 2)}</span><span>0</span></div>'
             f"</div></section>")
@@ -327,25 +400,48 @@ def path_data(points):
     return "M" + "L".join(f"{x:.1f} {y:.1f}" for x, y in points)
 
 
-class Drawing:
-    """Collects the shapes of one graph and keeps track of where labels are."""
+class Shapes:
+    """Every curve of one view, stored once and reused at each tick."""
 
-    def __init__(self, view_id, tone):
+    def __init__(self, view_id):
         self.view_id = view_id
+        self.names = {}
+        self.seats = None     # who sits where; kept so the circle does not jump
+        self.places = {}      # label places already worked out
+
+    def name(self, points):
+        data = path_data(points)
+        if data not in self.names:
+            self.names[data] = f"way{self.view_id}-{len(self.names)}"
+        return self.names[data]
+
+    def draw(self):
+        paths = "".join(f'<path id="{name}" d="{data}" pathLength="100"/>' for data, name in self.names.items())
+        heads = "".join(arrow_head(f"{kind}-{tone}{self.view_id}", fill, size)
+                        for tone, fill in (("up", "var(--up)"), ("down", "var(--down)"))
+                        for kind, size in (("head", 6), ("big", 3.4)))
+        return (f'<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>{paths}{heads}'
+                f'{arrow_head(f"grey{self.view_id}", "#7d8390", 7)}</defs></svg>')
+
+
+class Drawing:
+    """Collects one tick of the graph and keeps track of where labels are."""
+
+    def __init__(self, shapes, tone):
+        self.shapes = shapes
         self.tone = tone
-        self.guides = self.grey = self.strong = self.thin = self.words = ""
-        self.count = 0
+        self.grey = self.strong = self.thin = self.words = self.pulses = ""
         self.taken = []     # places no other label may cover
         self.waiting = []   # labels whose place is chosen at the end
+
+    def line(self, points, extra):
+        return f'<use href="#{self.shapes.name(points)}" {extra}/>'
 
     def write(self, points, text, style, part=0.5, lift=0):
         """Text that follows a curve, always readable from left to right."""
         if points[0][0] > points[-1][0]:
             points, part = points[::-1], 1 - part
-        name = f"way{self.view_id}-{self.count}"
-        self.count += 1
-        self.guides += f'<path id="{name}" d="{path_data(points)}"/>'
-        self.words += (f'<text class="{style}" dy="{lift}"><textPath href="#{name}" '
+        self.words += (f'<text class="{style}" dy="{lift}"><textPath href="#{self.shapes.name(points)}" '
                        f'startOffset="{100 * part:.0f}%">{text}</textPath></text>')
 
 
@@ -392,45 +488,55 @@ def arrow_head(name, tone, size):
 def draw_loop(art, trades, seats, rates, by_pair):
     count = len(seats)
     places = {name: on_circle(seat_angle(i, count), RADIUS) for i, name in enumerate(seats)}
+    end = f"-{art.tone}{art.shapes.view_id}"
     for source, target in trades:
         quote = by_pair[frozenset((source, target))]
-        label = f"{escape(source)} {number(rates[(source, target)], 5)}{trend_mark(quote)}"
+        label = f"{escape(source)} {price(rates[(source, target)])}{trend_mark(quote)}"
         a, b = seats.index(source), seats.index(target)
-        if b != a + 1:
+        if (b - a) % count != 1 or count < 4:
             # The trade that closes the loop cuts across the circle.
             points = bow(places[source], places[target], 0.35)
-            art.strong += f'<path d="{path_data(points)}" stroke-width="2.6" marker-end="url(#head{art.view_id})"/>'
+            art.strong += art.line(points, f'stroke-width="2.6" marker-end="url(#head{end})"')
+            art.pulses += art.line(points, 'class="pulse" stroke-width="2.6"')
             art.waiting.append((points, label, -8))
             continue
-        start, end = seat_angle(a, count), seat_angle(b, count)
-        art.strong += (f'<path d="{path_data(arc(start + 7.4, end - 9.2, RADIUS + 10))}" stroke-width="6" '
-                       f'marker-end="url(#big{art.view_id})"/>')
-        art.write(arc(start, end, RADIUS + 27), label, "rate", lift=0 if (start + end) / 2 < 0 else 12)
+        start = seat_angle(a, count)
+        stop = start + 360 / count
+        below = math.sin(math.radians((start + stop) / 2)) > 0
+        outer = arc(start + 7.4, stop - 9.2, RADIUS + 10)
+        art.strong += art.line(outer, f'stroke-width="6" marker-end="url(#big{end})"')
+        art.pulses += art.line(outer, 'class="pulse" stroke-width="4"')
+        art.write(arc(start, stop, RADIUS + 27), label, "rate", lift=12 if below else 0)
 
         # The same pair traded the other way: thin, inside, with a boxed label.
-        art.thin += (f'<path d="{path_data(arc(end - 7.8, start + 8.6, RADIUS - 9))}" stroke-width="2" '
-                     f'marker-end="url(#head{art.view_id})"/>')
-        back = number(rates[(target, source)], 5)
+        art.thin += art.line(arc(stop - 7.8, start + 8.6, RADIUS - 9),
+                             f'stroke-width="2" marker-end="url(#head{end})"')
+        back = price(rates[(target, source)])
         half = min(16, (len(back) + 6) * 4.3 / (RADIUS - 34) * 57.3)
-        middle = (start + end) / 2
-        art.words += (f'<path class="box" d="{path_data(arc(middle - half, middle + half, RADIUS - 33))}" fill="none" '
-                      f'stroke="{art.tone}" stroke-opacity=".42" stroke-width="26"/>')
-        art.write(arc(start, end, RADIUS - 33), f"{escape(target)} {back}", "rate box", lift=6)
+        middle = (start + stop) / 2
+        art.words += art.line(arc(middle - half, middle + half, RADIUS - 33),
+                              f'class="box" fill="none" stroke="var(--{art.tone})" stroke-opacity=".42" '
+                              f'stroke-width="26"')
+        art.write(arc(start, stop, RADIUS - 33), f"{escape(target)} {back}", "rate box", lift=6)
         art.taken.append(on_circle(middle, RADIUS - 33))
 
 
-def draw_graph(quotes, path, fee, view_id):
+def draw_moment(shapes, quotes, path, fee):
+    """The whole graph at one tick."""
     loop = path[:-1] if path else []
-    seats, total = choose_names(quotes, loop)
+    seats = shapes.seats
     count = len(seats)
     places = {name: on_circle(seat_angle(i, count), RADIUS) for i, name in enumerate(seats)}
     edges = build_edges(quotes, fee)
-    rates = {(edge.source, edge.target): edge.rate for edge in edges}
+    rates = {}
+    for edge in edges:
+        trade = (edge.source, edge.target)
+        rates[trade] = max(edge.rate, rates.get(trade, 0))
     by_pair = {frozenset((quote["base"], quote["quote"])): quote for quote in quotes}
-    tone = f"var(--{colour(reprice(path, edges))})" if path else "var(--soft)"
+    tone = colour(reprice(path, edges)) if path else "up"
     trades = [(path[i], path[i + 1]) for i in range(len(loop))]
 
-    art = Drawing(view_id, tone)
+    art = Drawing(shapes, tone)
     art.taken = list(places.values())
     draw_loop(art, trades, seats, rates, by_pair)
 
@@ -441,7 +547,7 @@ def draw_graph(quotes, path, fee, view_id):
     for quote, change in zip(shown, changes):
         source, target = quote["base"], quote["quote"]
         a, b = seats.index(source), seats.index(target)
-        label = f"{escape(source)} -&gt; {number(rates[(source, target)], 5)}{trend_mark(quote)}"
+        label = f"{escape(source)} -&gt; {price(rates[(source, target)])}{trend_mark(quote)}"
         if (b - a) % count in (1, count - 1) and count > 4:
             start = seat_angle(a, count)
             step = 360 / count if (b - a) % count == 1 else -360 / count
@@ -460,29 +566,44 @@ def draw_graph(quotes, path, fee, view_id):
             line = "var(--bar-up)"
         elif change < 0 and change == min(changes):
             line = "var(--bar-down)"
-        art.grey += f'<path d="{path_data(points)}" stroke="{line}" marker-end="url(#grey{view_id})"/>'
+        art.grey += art.line(points, f'stroke="{line}" marker-end="url(#grey{shapes.view_id})"')
 
-    parts = spread_labels([points for points, _, _ in art.waiting], art.taken)
+    # The same loop always gets the same label places, so labels stay still.
+    layout = (tuple(seats), tuple(trades), len(shown))
+    if layout not in shapes.places:
+        shapes.places[layout] = spread_labels([points for points, _, _ in art.waiting], art.taken)
+    parts = shapes.places[layout]
     for (points, label, lift), part in zip(art.waiting, parts):
         art.write(points, label, "thin", part, lift)
 
     nodes = rings = names = ""
     for name, (x, y) in places.items():
         if name in loop:
-            rings += f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{NODE}" fill="#171b23" stroke="{tone}" stroke-width="4"/>'
+            rings += f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{NODE}" fill="#171b23" stroke-width="4"/>'
         else:
             nodes += f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{NODE}" fill="#242833" stroke="#6b717e" stroke-width="2"/>'
         names += f'<text class="name" x="{x:.1f}" y="{y + 7:.1f}">{escape(name)}</text>'
+    return (f'<g fill="none" stroke-width="1.5">{art.grey}</g>{nodes}'
+            f'<g class="glow" fill="none" stroke="var(--{tone})" style="--tone:var(--{tone})">'
+            f"{art.strong}{art.thin}{rings}</g>{art.pulses}{art.words}{names}")
+
+
+def draw_graph(shapes, moments, answers, fee):
+    loops = [answer.path[:-1] for answer in answers if answer.path]
+    first = loops[0] if loops else []
+    if shapes.seats is None or not set(first) <= set(shapes.seats):
+        shapes.seats = choose_names(moments[0], first)[0]
+    total = len({name for quote in moments[0] for name in (quote["base"], quote["quote"])})
+    scenes = [draw_moment(shapes, quotes, answer.path if answer.path and set(answer.path) <= set(shapes.seats)
+                          else None, fee) for quotes, answer in zip(moments, answers)]
+    if len(scenes) > 1:
+        scenes = [f'<g class="scene" style="--i:{i}">{scene}</g>' for i, scene in enumerate(scenes)]
     note = ""
-    if total > count:
-        note = f'<p class="note">{count} of {total} currencies drawn. All {total} are searched.</p>'
-    return (f'<div class="graph" id="graph{view_id}" style="--tone:{tone}"><svg viewBox="0 0 960 812" role="img" '
+    if total > len(shapes.seats):
+        note = f'<p class="note">{len(shapes.seats)} of {total} currencies drawn. All {total} are searched.</p>'
+    return (f'<div class="graph" id="graph{shapes.view_id}"><svg viewBox="0 0 960 812" role="img" '
             f'aria-label="Currencies in a circle, with an arrow and a rate for each trade">'
-            f'<defs>{arrow_head(f"grey{view_id}", "#7d8390", 7)}{arrow_head(f"head{view_id}", tone, 6)}'
-            f'{arrow_head(f"big{view_id}", tone, 3.4)}{art.guides}</defs>'
-            f'<g fill="none" stroke-width="1.5">{art.grey}</g>{nodes}'
-            f'<g class="glow" fill="none" stroke="{tone}">{art.strong}{art.thin}{rings}</g>{art.words}{names}</svg>'
-            f"{note}</div>")
+            f'{"".join(scenes)}</svg>{note}</div>')
 
 
 # ---------- one complete view
@@ -507,7 +628,9 @@ def status_numbers(source, loops, path, edges, limit):
             numbers.insert(0, ("Paper Equity", f"${PAPER_EQUITY:,}"))
     else:
         numbers = [("Best Loop", "none")]
-    numbers.append(("Break-even Fee", number(limit * 100, 3) + "%"))
+        if source == "forex":
+            numbers.insert(0, ("Paper Equity", f"${PAPER_EQUITY:,}"))
+    numbers.append(("Break-even", number(limit * 100, 3) + "%"))
     return "".join(f"<div><dt>{name}</dt><dd>{value}</dd></div>" for name, value in numbers)
 
 
@@ -583,46 +706,70 @@ def draw_study(result):
             f"<table><tr><th>Measured<th>Result{rows}</table></div></section>{chart}")
 
 
-def draw_view(source, quotes, fee, view_id, menu, fee_menu):
-    edges = build_edges(quotes, fee)
-    loops = find_arbitrage(edges)
-    limit = break_even_fee(build_edges(quotes))
+class Answer:
+    """What the detector says about one tick."""
 
-    # If nothing pays at this fee, show the closest fee-free loop in red instead.
-    path = None
-    if loops:
-        path = loops[0]["path"]
-    elif limit > 0:
-        cycles = [describe_loop(cycle) for cycle in all_profitable_loops(build_edges(quotes))]
-        path = max((loop["path"] for loop in cycles), key=lambda path: reprice(path, edges))
+    def __init__(self, quotes, fee):
+        self.edges = build_edges(quotes, fee)
+        self.loops = find_arbitrage(self.edges)
+        self.limit = break_even_fee(build_edges(quotes))
+        # If nothing pays at this fee, use the closest fee-free loop, drawn in red.
+        self.path = None
+        if self.loops:
+            self.path = self.loops[0]["path"]
+        elif self.limit > 0:
+            cycles = [describe_loop(cycle) for cycle in all_profitable_loops(build_edges(quotes))]
+            self.path = max((loop["path"] for loop in cycles), key=lambda path: reprice(path, self.edges))
 
-    fees = draw_fee_chart(path, quotes, limit)
-    traded = [quote for quote in pairs_in_loop(quotes, path) or quotes if "history" in quote]
+
+def draw_view(source, moments, fee, view_id, menu, controls, seats=None):
+    """One screen. moments is a list of ticks; with one tick, nothing changes."""
+    quotes = moments[0]
+    answers = [Answer(tick, fee) for tick in moments]
+    shapes = Shapes(view_id)
+    shapes.seats = seats
+    graph = draw_graph(shapes, moments, answers, fee)
+
+    fees = turns([draw_fee_chart(answer.path, tick, answer.limit) for tick, answer in zip(moments, answers)])
+    traded = [quotes[place] for place in pairs_in_loop(quotes, answers[0].path) or range(len(quotes))
+              if "history" in quotes[place]]
     if len(traded) >= 2:
-        charts = draw_volume(traded[0]) + draw_volume(traded[1])
+        charts = draw_volume(traded[0], len(moments) > 1) + draw_volume(traded[1], len(moments) > 1)
     else:
         charts = draw_market_chart(quotes) + fees
         fees = ""
-    return (f"{menu}{draw_feed(quotes, SOURCES[source][1])}{draw_side(quotes, path, loops, view_id)}<main>"
+    status = turns([f"<dl>{status_numbers(source, answer.loops, answer.path, answer.edges, answer.limit)}</dl>"
+                    for answer in answers])
+    loops = turns([draw_loops(answer.loops, answer.path) for answer in answers])
+    proof = turns([draw_proof(answer.path, answer.edges) or "<section></section>" for answer in answers])
+    study = "" if source in ("forex", "sample") else draw_study(load_study())
+    shapes_used = shapes.draw()
+    return (f"{shapes_used}{menu}{draw_feed(moments, SOURCES[source][1])}{draw_side(moments, answers, view_id)}<main>"
             f'<div class="charts" id="charts{view_id}">{charts}</div>'
-            f'<div class="desk" id="desk{view_id}"><div class="status">'
-            f"<dl>{status_numbers(source, loops, path, edges, limit)}</dl>{fee_menu}</div>"
-            f"{draw_graph(quotes, path, fee, view_id)}</div>"
+            f'<div class="desk" id="desk{view_id}"><div class="status">{status}{controls}</div>{graph}</div>'
             f'<div id="fees{view_id}">{fees}</div>'
-            f'<div class="loops" id="loops{view_id}" tabindex="0" aria-label="Loops">{draw_loops(loops, path)}</div>'
-            f"{draw_proof(path, edges)}"
-            f'{"" if source in ("forex", "sample") else draw_study(load_study())}</main>')
+            f'<div class="loops" id="loops{view_id}" tabindex="0" aria-label="Loops">{loops}</div>'
+            f"{proof}{study}</main>"), shapes.seats
 
 
-def whole_page(extra_head, body):
+def page_start(extra_head=""):
+    """Everything up to the first view, with the switches that CSS reads."""
+    tabs = "".join(f'<input type="radio" name="tab" id="tab{i}" aria-label="{name}"{" checked" if i == 0 else ""}>'
+                   for i, name in enumerate(("Markets", "P&amp;L", "Watchlist")))
     return (f'<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width,initial-scale=1">'
             f"<title>Currency arbitrage detector</title>"
-            f'<meta name="claude:search" content="Dark trading screen for a currency arbitrage detector. '
-            f"Shows a rate feed, a market list, volume bars and a circle of currencies with the profitable loop "
-            f'glowing green. Pick a market and a fee to see when the loop stops paying.">'
+            f'<meta name="claude:search" content="Moving dark trading screen for a currency arbitrage detector. '
+            f"Prices tick, volume bars scroll, and a circle of currencies lights up green when a profitable loop "
+            f'opens. Pick a market and a fee, or pause it.">'
             f'<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&amp;display=swap">'
-            f"{extra_head}<style>{STYLE}</style></head><body><h1>Currency arbitrage detector</h1>{FADES}{body}</body></html>\n")
+            f"{extra_head}<style>{STYLE}</style></head><body><h1>Currency arbitrage detector</h1>{FADES}{tabs}"
+            f'<input type="checkbox" id="hold" aria-label="Pause">')
+
+
+PAGE_END = "</body></html>\n"
+
+HOLD = '<label class="hold" for="hold"><span class="stop">Pause</span><span class="go">Play</span></label>'
 
 
 def source_menu(source, choices):
@@ -633,6 +780,13 @@ def source_menu(source, choices):
 def fee_menu(fee, choices):
     return (f'<details class="fee"><summary>Fee: {fee_name(fee).replace("No fee", "none")}</summary>'
             f'<div class="drop">{choices}</div></details>')
+
+
+def get_moments(source):
+    """Every tick of the simulated market, or just the current prices of a real one."""
+    if source == "forex":
+        return [make_forex(moment) for moment in range(MOMENTS)]
+    return [get_quotes(source)]
 
 
 def saved_page():
@@ -652,37 +806,51 @@ def saved_page():
             if other_fee == 0:
                 on = " on" if other_source == source else ""
                 sources += f'<label class="pick{on}" for="v{k}">{SOURCES[other_source][0]}</label>'
-        body += (f'<div class="view" id="view{i}">'
-                 + draw_view(source, get_quotes(source), fee, i, source_menu(source, sources), fee_menu(fee, fees))
-                 + "</div>")
-    hidden = "body>input{position:absolute;opacity:0;pointer-events:none}.view{display:none}"
-    return whole_page("", f"<style>{hidden}{rules}</style>{radios}{body}")
+        view, _ = draw_view(source, get_moments(source), fee, i, source_menu(source, sources),
+                            HOLD + fee_menu(fee, fees))
+        body += f'<div class="view" id="view{i}">{view}</div>'
+    return f"{page_start()}<style>.view{{display:none}}{rules}</style>{radios}{body}{PAGE_END}"
 
 
-def live_page(source, quotes, fee, paused=False):
-    if not quotes:
-        raise ValueError("no prices to show")
+def live_menus(source, fee, form):
     links = "".join(f'<a class="pick{" on" if name == source else ""}" href="/?source={name}&amp;fee={fee:g}">'
                     f"{SOURCES[name][0]}</a>" for name in SOURCES)
     fees = "".join(f'<a class="pick{" on" if choice == fee else ""}" href="/?source={source}&amp;fee={choice:g}">'
                    f"{fee_name(choice)}</a>" for choice in (0, 0.0002, 0.0005, 0.001))
-    fees += (f'<form><input type="hidden" name="source" value="{source}">'
-             f'<input type="text" inputmode="decimal" name="fee" value="{fee:g}" '
-             f'aria-label="Fee as a fraction, 0.001 is 0.1%"><button>Set</button></form>')
-    extra = refresh = ""
+    if form:
+        fees += (f'<form><input type="hidden" name="source" value="{source}">'
+                 f'<input type="text" inputmode="decimal" name="fee" value="{fee:g}" '
+                 f'aria-label="Fee as a fraction, 0.001 is 0.1%"><button>Set</button></form>')
+    return source_menu(source, links), fee_menu(fee, fees)
+
+
+def live_page(source, moments, fee):
+    """A complete page that ends: simulated, saved or paused prices."""
+    if not moments[0]:
+        raise ValueError("no prices to show")
+    menu, fees = live_menus(source, fee, form=True)
+    hold = HOLD
     if source == "binance":
-        here = f"/?source=binance&amp;fee={fee:g}"
-        if paused:
-            extra = f'<a class="hold" href="{here}">Resume</a>'
-        else:
-            # Live prices reload by themselves. Pausing gives time to type a fee.
-            extra = f'<a class="hold" href="{here}&amp;pause=1">Pause</a>'
-            refresh = '<meta http-equiv="refresh" content="5">'
-    return whole_page(refresh, '<div class="view">'
-                      + draw_view(source, quotes, fee, 0, source_menu(source, links), extra + fee_menu(fee, fees))
-                      + "</div>")
+        hold = f'<a class="hold" href="/?source=binance&amp;fee={fee:g}">Resume</a>'
+    view, _ = draw_view(source, moments, fee, 0, menu, hold + fees)
+    return f'{page_start()}<div class="view" id="view0">{view}</div>{PAGE_END}'
+
+
+def live_update(count, quotes, fee, seats):
+    """The next screen of a page that is still loading. It hides the one before.
+
+    Returns the HTML and who sits where, so the circle keeps its order.
+    """
+    # Menus would close at every update, so a live page offers plain links.
+    choices = "".join(f'<a class="hold{" on" if choice == fee else ""}" href="/?source=binance&amp;fee={choice:g}">'
+                      f"{fee_name(choice)}</a>" for choice in (0, 0.0002, 0.001))
+    choices += f'<a class="hold" href="/?source=binance&amp;fee={fee:g}&amp;pause=1">Pause</a>'
+    menu = '<a class="menu" href="/"><span class="burger"></span>Live Binance prices</a>'
+    view, seats = draw_view("binance", [quotes], fee, count, menu, choices, seats)
+    hide = f"<style>#view{count - 1}{{display:none}}</style>" if count else ""
+    return f'<div class="view flow" id="view{count}">{view}</div>{hide}', seats
 
 
 def error_page(error):
-    return whole_page("", f'<p class="note">{escape(str(error))}</p>'
-                          f'<p class="note"><a href="/"><u>Back to the simulated prices</u></a></p>')
+    return (page_start() + f'<p class="note">{escape(str(error))}</p>'
+                          f'<p class="note"><a href="/"><u>Back to the simulated prices</u></a></p>' + PAGE_END)

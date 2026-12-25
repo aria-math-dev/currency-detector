@@ -29,8 +29,11 @@ jobs:
         run: |
           python3 main.py serve &
           sleep 2
-          curl --fail --silent --show-error -o screen.html "http://127.0.0.1:8000/?source=binance"
+          curl --fail --silent --show-error -o screen.html "http://127.0.0.1:8000/?source=binance&pause=1"
           grep -q "LIVE RATE FEED" screen.html
+          # The moving page never ends, so stop it after 20 seconds and look for a third update.
+          curl --silent --max-time 20 -o stream.html "http://127.0.0.1:8000/?source=binance" || true
+          grep -q 'id="view2"' stream.html
       - name: Log live prices for five minutes
         run: |
           set -o pipefail

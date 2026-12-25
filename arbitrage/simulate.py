@@ -1,8 +1,12 @@
-"""A made-up forex market for the demo screen. The same every time it runs."""
+"""A made-up forex market for the demo screen. The same every time it runs.
+
+The market moves: make_forex(0), make_forex(1), ... are the following ticks.
+"""
 
 import random
 
-STEPS = 60
+STEPS = 60      # ticks of history shown in the charts
+MOMENTS = 40    # ticks the demo plays before it starts again
 
 # Rough dollar value of one unit. Only used as a starting point.
 DOLLARS = {"USD": 1, "EUR": 1.0722, "GBP": 1.2543, "JPY": 1 / 149.25,
@@ -13,36 +17,62 @@ PAIRS = ["USD/JPY", "EUR/USD", "GBP/USD", "EUR/JPY", "NZD/USD", "USD/CHF", "GBP/
 
 HALF_SPREAD = 0.00004
 
-# Planted mispricing: these pairs drift slightly in the last step, which opens
-# the loop USD -> EUR -> GBP -> NZD -> USD.
-NUDGE = {"EUR/USD": -0.0007, "EUR/GBP": 0.0007, "GBP/NZD": 0.0007, "NZD/USD": 0.0007}
+# Planted mispricings. Each opens a loop, grows, shrinks and closes again:
+# (pair moves, strength at each tick)
+GAPS = [
+    # USD -> EUR -> GBP -> NZD -> USD
+    ({"EUR/USD": -0.0007, "EUR/GBP": 0.0007, "GBP/NZD": 0.0007, "NZD/USD": 0.0007},
+     {0: 1, 1: 1.1, 2: 1.2, 3: 1.1, 4: 1.3, 5: 1.2, 6: 1, 7: 1.1, 8: 0.9, 9: 0.7, 10: 0.5, 11: 0.35,
+      12: 0.2, 36: 0.3, 37: 0.5, 38: 0.7, 39: 0.9, 40: 1}),
+    # USD -> CHF -> JPY -> AUD -> USD
+    ({"USD/CHF": 0.0006, "CHF/JPY": 0.0006, "AUD/JPY": -0.0006, "AUD/USD": 0.0006},
+     {17: 0.3, 18: 0.6, 19: 0.8, 20: 1, 21: 1.2, 22: 1.1, 23: 1.3, 24: 1.2, 25: 1, 26: 1.1, 27: 0.8,
+      28: 0.6, 29: 0.35, 30: 0.2}),
+]
 
 
-def make_forex():
+def make_series():
+    """Price and volume of every pair for the whole demo, oldest first."""
     dice = random.Random(12)
+    length = STEPS + MOMENTS + 1
     values = {name: [start] for name, start in DOLLARS.items()}
     for name in DOLLARS:
         trend = dice.uniform(-0.0002, 0.0002)
-        for _ in range(STEPS - 1):
+        for _ in range(length - 1):
             move = 0 if name == "USD" else dice.gauss(trend, 0.0009)
             values[name].append(values[name][-1] * (1 + move))
 
-    quotes = []
+    series = {}
     for pair in PAIRS:
         base, other = pair.split("/")
         close = [a / b for a, b in zip(values[base], values[other])]
-        close[-1] *= 1 + NUDGE.get(pair, 0)
+        for moves, strength in GAPS:
+            for tick, size in strength.items():
+                close[STEPS - 1 + tick] *= 1 + moves.get(pair, 0) * size
         busy = 1
         volume = []
-        for _ in range(STEPS):
+        for _ in range(length):
             busy = min(4, max(0.15, busy * dice.uniform(0.6, 1.65)))   # quiet and busy spells
             volume.append(round(busy * dice.uniform(3, 9) * 1_000_000))
+        sizes = (dice.randrange(100, 900) * 1000, dice.randrange(100, 900) * 1000)
+        series[pair] = {"close": close, "volume": volume, "sizes": sizes}
+    return series
+
+
+SERIES = make_series()
+
+
+def make_forex(moment=0):
+    quotes = []
+    for pair, data in SERIES.items():
+        base, other = pair.split("/")
+        close = data["close"][moment:moment + STEPS]
         digits = 3 if other == "JPY" else 5
         quotes.append({
             "base": base, "quote": other,
             "bid": round(close[-1] * (1 - HALF_SPREAD), digits),
             "ask": round(close[-1] * (1 + HALF_SPREAD), digits),
-            "bid_size": dice.randrange(100, 900) * 1000, "ask_size": dice.randrange(100, 900) * 1000,
-            "open": close[0], "high": max(close), "low": min(close),
-            "history": {"close": close, "volume": volume}})
+            "bid_size": data["sizes"][0], "ask_size": data["sizes"][1],
+            "open": close[0], "high": max(close), "low": min(close), "last": close[-2],
+            "history": {"close": close, "volume": data["volume"][moment:moment + STEPS]}})
     return quotes

@@ -9,17 +9,28 @@ POST /arbitrage    {"quotes": [{"base","quote","bid","ask"}], "fee": 0.001}
 """
 
 import json
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from arbitrage.detector import find_arbitrage
 from arbitrage.graph import build_edges
-from arbitrage.page import error_page, live_page
+from arbitrage.page import (PAGE_END, error_page, get_moments, live_page, live_update,
+                            middle_price, page_start)
 from arbitrage.rates import RatesUnavailable, add_day_prices, add_history, get_quotes
 
 DEFAULT_FEE = 0.001          # 0.1% per trade
 MAX_BODY_BYTES = 200_000
 MAX_QUOTES = 500
+STREAM_SECONDS = 2
+STREAM_UPDATES = 100
+
+
+def live_quotes():
+    quotes = add_history(add_day_prices(get_quotes("binance")))
+    if not quotes:
+        raise RatesUnavailable("Binance sent no prices")
+    return quotes
 
 
 def scan(quotes, fee=DEFAULT_FEE, max_loops=5):
@@ -71,15 +82,46 @@ class Handler(BaseHTTPRequestHandler):
     def answer_page(self, source, fee_text, paused):
         try:
             fee = float(fee_text)
-            quotes = get_quotes(source)
             if source == "binance":
-                add_history(add_day_prices(quotes))
-            page = live_page(source, quotes, fee, paused)
-            self.send(200, "text/html; charset=utf-8", page)
+                quotes = live_quotes()
+                build_edges(quotes, fee)   # refuse a bad fee before the page starts
+                if not paused:
+                    self.stream(quotes, fee)
+                    return
+                moments = [quotes]
+            else:
+                moments = get_moments(source)
+            self.send(200, "text/html; charset=utf-8", live_page(source, moments, fee))
         except ValueError as error:
             self.send(400, "text/html; charset=utf-8", error_page(error))
         except RatesUnavailable as error:
             self.send(502, "text/html; charset=utf-8", error_page(error))
+
+    def stream(self, quotes, fee):
+        """Keep the page open and add a fresh screen every few seconds."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            self.wfile.write(page_start().encode())
+            seats = None
+            for count in range(STREAM_UPDATES):
+                html, seats = live_update(count, quotes, fee, seats)
+                self.wfile.write(html.encode())
+                self.wfile.flush()
+                time.sleep(STREAM_SECONDS)
+                before = {(quote["base"], quote["quote"]): middle_price(quote) for quote in quotes}
+                try:
+                    quotes = live_quotes()
+                except RatesUnavailable:
+                    continue   # keep showing the last prices and try again
+                for quote in quotes:
+                    quote["last"] = before.get((quote["base"], quote["quote"]))
+            # Start a new page now and then, so old screens do not pile up in the browser.
+            self.wfile.write(f'<meta http-equiv="refresh" content="0">{PAGE_END}'.encode())
+        except ConnectionError:
+            pass   # the browser left
 
     def answer(self, work):
         """Run work() and turn its result or error into a response."""

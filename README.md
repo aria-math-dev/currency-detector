@@ -38,7 +38,9 @@ Dijkstra cannot do this: it assumes no negative weights.
 
 ## The trading screen
 
-It opens on a **simulated** forex market, because free live forex quotes with bid and ask are hard to get. The prices, the volume and the $100,000 paper equity are made up (`arbitrage/simulate.py`); the loop is planted, and the detector finds it like any other. Use the top left menu to switch to real Binance prices. With `python main.py serve`, the live view adds real price lines and volume.
+It opens on a **simulated** forex market, because free live forex quotes with bid and ask are hard to get. The prices, the volume and the $100,000 paper equity are made up (`arbitrage/simulate.py`); the loop is planted, and the detector finds it like any other. The market plays 40 ticks and starts again: one loop opens and closes, then another. Python works out every tick with the real detector, and CSS shows them in turn. There is no JavaScript.
+
+Use the top left menu to switch to real Binance prices. With `python main.py serve`, the live view adds real price lines and volume. It moves by never finishing: the server keeps the page open and sends a new screen every 2 seconds, which hides the one before.
 
 ## What real prices show
 
@@ -117,7 +119,7 @@ Only detection is timed, not reading input or downloading prices. C++ uses numbe
 
 | Request | Returns |
 |---|---|
-| `GET /` | trading screen, starts with simulated forex; `?source=binance&fee=0.001` for live prices; live prices reload every 5 seconds, `&pause=1` stops that |
+| `GET /` | trading screen, starts with simulated forex; `?source=binance&fee=0.001` for live prices; live prices update every 2 seconds, `&pause=1` stops that |
 | `GET /health` | status |
 | `GET /rates?source=sample` | quotes in use |
 | `GET /arbitrage?source=sample&fee=0.001&max_loops=5` | best loops found |
