@@ -32,6 +32,8 @@ def pack(ticks):
         [[quote["bid"], quote["ask"]] + [quote[size] for size in ("bid_size", "ask_size") if size in quote]
          for quote in (table[pair] for pair in pairs)] for table in tables]}
     last = [tables[-1][pair] for pair in pairs]
+    if all("time" in quote for quote in last):
+        market["newest"] = max(quote["time"] for quote in last)   # old when the market is closed
     if all("open" in quote for quote in last):
         market["day"] = [[quote["open"], quote["high"], quote["low"]] for quote in last]
     if all("history" in quote for quote in last):

@@ -301,8 +301,9 @@ def draw_moment(shapes, quotes, path, fee, labelled):
 def draw_graph(shapes, moments, answers, fee):
     names = {name for quote in moments[0] for name in (quote["base"], quote["quote"])}
     if shapes.seats is None or set(shapes.seats) != names:
-        first = next((answer.path[:-1] for answer in answers if answer.path), [])
-        shapes.seats = choose_names(moments[0], first)
+        # The loop that is best most often sits together. The others cut across the circle.
+        loops = [tuple(answer.path[:-1]) for answer in answers if answer.path]
+        shapes.seats = choose_names(moments[0], list(max(loops, key=loops.count, default=())))
     count = len(shapes.seats)
     labelled = choose_labels(moments[0], shapes.seats)
     scenes = [draw_moment(shapes, quotes, answer.path, fee, labelled) for quotes, answer in zip(moments, answers)]

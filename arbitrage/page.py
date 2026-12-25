@@ -76,9 +76,12 @@ def feed_title(source, quotes):
     if source in RECORDED:
         recording = load_recording()
         seconds = datetime.fromisoformat(recording["recorded"]).timestamp()
+        newest = recording["markets"][RECORDED[source]].get("newest", seconds)
+        if seconds - newest > 600:
+            return f"{title} (CLOSED), LAST PRICE {clock(newest).upper()}"
         return f"{title}, RECORDED {clock(seconds).upper()}"
     if source == "forex" and "time" in quotes[0]:   # banks close at weekends and on holidays
-        return f"{title}, {clock(max(quote['time'] for quote in quotes)).upper()}"
+        return f"{title}, LAST PRICE {clock(max(quote['time'] for quote in quotes)).upper()}"
     return title
 
 
@@ -155,7 +158,7 @@ def get_moments(source):
 
 def saved_page():
     """All views in one file. Radio buttons and CSS choose which one is visible."""
-    starts = {"recorded": 0.0001, "recorded-forex": 0, "recorded-india": 0}   # the fee each market opens with
+    starts = dict.fromkeys(RECORDED, 0)   # the fee each market opens with
     markets = load_recording()["markets"]
     views = [("recorded", fee) for fee in FEES] + [(source, 0) for source in ("recorded-forex", "recorded-india")
                                                    if RECORDED[source] in markets]

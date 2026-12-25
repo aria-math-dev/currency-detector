@@ -75,7 +75,7 @@ class Handler(BaseHTTPRequestHandler):
         source = query.get("source", "binance")
 
         if url.path == "/":
-            self.answer_page(source, query.get("fee", "0.0001"), "pause" in query)
+            self.answer_page(source, query.get("fee", "0"), "pause" in query)
         elif url.path == "/health":
             self.answer(lambda: {"status": "ok"})
         elif url.path == "/rates":
