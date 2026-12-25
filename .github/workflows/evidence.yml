@@ -6,6 +6,8 @@ name: Collect evidence
 on:
   schedule:
     - cron: "23,53 * * * *"   # GitHub skips some when it is busy
+  push:
+    branches: [main]            # and one more after every change
   workflow_dispatch:
 
 env:
