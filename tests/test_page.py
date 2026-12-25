@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from arbitrage.engine import find_arbitrage
 from arbitrage.graph import build_edges
-from arbitrage.circle import choose_names, spread_out
+from arbitrage.circle import choose_names, seat_blocks
 from arbitrage.formats import day_change, number, price, turns
 from arbitrage.page import Answer, Past, draw_view, error_page, finished_page, get_moments, live_update, saved_page
 from arbitrage.panels import draw_market_chart
@@ -98,9 +98,11 @@ class PageTests(unittest.TestCase):
         self.assertIn('stroke="var(--down)"', losing[0])
         # Every red arrow is solid and has its rate, just like the green ones.
         self.assertNotIn("stroke-dasharray", "".join(losing))
-        arrows = sum(part.count("marker-end") for part in losing)
-        self.assertGreaterEqual(arrows, 5)
-        self.assertEqual(screen.count('<text class="thin down"'), arrows)
+        thick = sum(part.count("url(#big-down") for part in losing)      # along the circle, with a thin one back
+        thin = sum(part.count("url(#head-down") for part in losing)
+        self.assertGreaterEqual(thick, 2)
+        self.assertEqual(screen.count('<text class="thin down"'), thin - thick)
+        self.assertEqual(screen.count('class="box" fill="none" stroke="var(--down)"'), thick)
 
     def test_losing_loops_stay_on_the_map(self):
         quotes, past = load_file("snapshot"), Past()
@@ -134,12 +136,12 @@ class PageTests(unittest.TestCase):
         self.assertIn("var(--bar-down)", moved)
         self.assertIn("<span>+1.000%</span><span>\u22121.000%</span>", chart)
 
-    def test_short_loops_are_spread_out(self):
-        names = [str(i) for i in range(18)]
-        seats = spread_out(names, 3)
-        self.assertEqual(sorted(seats), sorted(names))
-        places = [seats.index(name) for name in "012"]
-        self.assertEqual(places, [1, 7, 13])
+    def test_both_kinds_of_loops_follow_the_circle(self):
+        steady = [{"path": list("ABCA")}, {"path": list("ABDA")}, {"path": list("AEFA")}]
+        seats = seat_blocks(list("ABCDEFGHIJKL"), list("GAH"), steady)
+        self.assertEqual(sorted(seats), list("ABCDEFGHIJKL"))
+        self.assertEqual(seats[:2], ["G", "H"])
+        self.assertIn("DABC", "".join(seats))   # D > A, A > B and B > C are neighbours
 
     def test_no_loop_at_all(self):
         quotes = [{"base": "A", "quote": "B", "bid": 1, "ask": 1.1}]

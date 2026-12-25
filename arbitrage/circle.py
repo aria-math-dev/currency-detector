@@ -52,6 +52,11 @@ class Seats:
         turn, start = self.turn(a, b), self.angles[a]
         return arc(start + turn * turn_for(gap_a), start + turn * (360 / self.count - turn_for(gap_b)), radius)
 
+    def pull(self, a, b):
+        """How far a trade of a loop bends towards the centre. Between close seats more, to pass below the labels."""
+        steps = abs(self.names.index(a) - self.names.index(b))
+        return 0.6 if self.crowded and min(steps, self.count - steps) <= 3 else 0.35
+
     def low(self, a, b):
         """True if the space between two neighbours is in the lower half."""
         return math.sin(math.radians(self.angles[a] + self.turn(a, b) * 180 / self.count)) > 0
@@ -83,12 +88,19 @@ def choose_names(quotes, loop):
     return loop[-1:] + loop[:-1] + others
 
 
-def spread_out(names, first):
-    """Seat the first few evenly around the circle. Side by side, a short loop would be a tangle."""
-    seats, others = [None] * len(names), names[first:]
-    for i, name in enumerate(names[:first]):
-        seats[round(1 + i * len(names) / first) % len(names)] = name
-    return [name or others.pop(0) for name in seats]
+def seat_blocks(names, loop, steady):
+    """The first loop in one part of the circle, the steady loops in another, so both follow the circle."""
+    block = list(steady[0]["path"][:-1]) if steady else []
+    for other in steady[1:]:
+        for source, target in zip(other["path"], other["path"][1:]):
+            if target == block[0] and source not in block:
+                block.insert(0, source)
+            elif source == block[-1] and target not in block:
+                block.append(target)
+    first = [name for name in loop if name not in block]
+    others = [name for name in names if name not in block + first]
+    half = len(others) // 2
+    return first + others[:half] + block + others[half:]
 
 
 # ---------- collecting the picture
@@ -127,7 +139,7 @@ class Drawing:
         self.shapes = shapes
         self.seats = seats
         self.tone = tone
-        self.grey = self.strong = self.thin = self.words = self.pulses = self.second = ""
+        self.grey = self.strong = self.words = self.pulses = self.second = ""
         self.taken = list(seats.places.values())   # places no other label may cover
         self.waiting = []                          # labels whose place is chosen at the end
 
@@ -204,25 +216,34 @@ def trend_mark(quote):
     return f'<tspan fill="var(--{tone})"> {"↗" if tone == "up" else "↘"}</tspan>'
 
 
-def draw_neighbours(art, source, target, label, back):
-    """A trade between two neighbours: along the circle, with the way back inside it."""
-    seats, end = art.seats, f"-{art.tone}{art.shapes.view_id}"
+def draw_neighbours(art, source, target, label, back, tone):
+    """A trade between two neighbours: along the circle, with the way back inside it. Returns the lines."""
+    seats, end = art.seats, f"-{tone}{art.shapes.view_id}"
     outer = seats.along(source, target, RADIUS + 10, seats.node + 5, seats.node + 15)
-    art.strong += art.line(outer, f'stroke-width="6" marker-end="url(#big{end})"')
+    lines = art.line(outer, f'stroke-width="6" marker-end="url(#big{end})"')
+    lines += art.line(seats.along(target, source, RADIUS - 9, seats.node + 7, seats.node + 12),
+                      f'stroke-width="2" marker-end="url(#head{end})"')
     art.pulses += art.line(outer, 'class="pulse" stroke-width="4"')
     spare = -16 if seats.crowded else 0   # a long rate may reach past the middle of its currencies
-    art.write(seats.along(source, target, RADIUS + 27, spare, spare), label, "rate", lift=12 if seats.low(source, target) else 0)
+    art.write(seats.along(source, target, RADIUS + 27, spare, spare), label, "rate",
+              lift=12 if seats.low(source, target) else 0)
 
-    art.thin += art.line(seats.along(target, source, RADIUS - 9, seats.node + 7, seats.node + 12),
-                         f'stroke-width="2" marker-end="url(#head{end})"')
-    # Its boxed label sits between the two circles, or below them if there is no room.
+    # The boxed label of the way back sits between the two circles, or below them if there is no room.
     radius = RADIUS - (seats.node + 20 if seats.crowded else 33)
     half = min(16, 180 / seats.count - turn_for(6), math.degrees((len(back) + 2) * 4.3 / radius))
     middle = seats.angles[source] + seats.turn(source, target) * 180 / seats.count
     art.words += art.line(arc(middle - half, middle + half, radius),
-                          f'class="box" fill="none" stroke="var(--{art.tone})" stroke-opacity=".42" stroke-width="26"')
+                          f'class="box" fill="none" stroke="var(--{tone})" stroke-opacity=".42" stroke-width="26"')
     art.write(seats.along(source, target, radius), back, "rate box", lift=6)
     art.taken += [on_circle(middle + shift * half, radius) for shift in (-1, 0, 1)]
+    return lines
+
+
+def way_back(seats, source, target, rates):
+    back = price(rates[(target, source)])
+    if seats.crowded and len(target + back) >= 13:   # with the name it would not fit in its box
+        return back
+    return f"{escape(target)} {back}"
 
 
 def draw_real_loops(art, answer, quotes_by_pair):
@@ -230,9 +251,10 @@ def draw_real_loops(art, answer, quotes_by_pair):
 
     Returns points that labels should keep off.
     """
-    rates = best_rates(answer.real_edges)
-    seats, through, drawn = art.seats, [], set()
-    ringed = set(answer.path)
+    rates, seats, through = best_rates(answer.real_edges), art.seats, []
+    drawn, ringed = set(), set(answer.path)
+    # Between two neighbours there is only room for one trade. The first loop has it if it needs it.
+    rim = {frozenset(trade) for trade in zip(answer.path, answer.path[1:])}
     for loop in answer.steady:
         tone, path, lines = colour(loop["profit_percent"]), loop["path"], ""
         if path == answer.path and math.isclose(loop["profit_percent"], answer.ranked[0]["profit_percent"]):
@@ -241,10 +263,15 @@ def draw_real_loops(art, answer, quotes_by_pair):
             if (source, target) in drawn:
                 continue
             drawn.add((source, target))
-            points = seats.across(source, target, 0.6)   # pulled in more than the first loop, so both can be seen
+            pair = frozenset((source, target))
+            label = f"{escape(source)} {price(rates[(source, target)])}{trend_mark(quotes_by_pair[pair])}"
+            if seats.turn(source, target) and pair not in rim:
+                rim.add(pair)
+                lines += draw_neighbours(art, source, target, label, way_back(seats, source, target, rates), tone)
+                continue
+            points = seats.across(source, target, seats.pull(source, target) + 0.25)   # beside the first loop's
             through += points[8:-8:6]
-            mark = trend_mark(quotes_by_pair[frozenset((source, target))])
-            art.waiting.append((points, f"{escape(source)} {price(rates[(source, target)])}{mark}", -8, tone))
+            art.waiting.append((points, label, -8, tone))
             lines += art.line(points, f'stroke-width="2.6" marker-end="url(#head-{tone}{art.shapes.view_id})"')
             art.pulses += art.line(points, 'class="pulse" stroke-width="2.6"')
         for name in path[:-1]:
@@ -259,7 +286,7 @@ def draw_real_loops(art, answer, quotes_by_pair):
 
 def draw_across(art, source, target, label):
     """A trade that cuts through the circle."""
-    points = art.seats.across(source, target, 0.35)
+    points = art.seats.across(source, target, art.seats.pull(source, target))
     end = f"-{art.tone}{art.shapes.view_id}"
     art.strong += art.line(points, f'stroke-width="2.6" marker-end="url(#head{end})"')
     art.pulses += art.line(points, 'class="pulse" stroke-width="2.6"')
@@ -334,10 +361,7 @@ def draw_moment(shapes, seats, quotes, answer, labelled):
         mark = trend_mark(by_pair[frozenset((source, target))])
         label = f"{escape(source)} {price(rates[(source, target)])}{mark}"
         if seats.turn(source, target):
-            back = price(rates[(target, source)])
-            if not seats.crowded or len(target + back) < 13:   # a longer one would not fit in its box
-                back = f"{escape(target)} {back}"
-            draw_neighbours(art, source, target, label, back)
+            art.strong += draw_neighbours(art, source, target, label, way_back(seats, source, target, rates), art.tone)
         else:
             through += draw_across(art, source, target, label)[8:-8:6]
 
@@ -370,7 +394,7 @@ def draw_moment(shapes, seats, quotes, answer, labelled):
         names += f'<text class="name" x="{x:.1f}" y="{y + 7:.1f}">{escape(name)}</text>'
     return (f'<g fill="none" stroke-width="1.5">{art.grey}</g>{nodes}'
             f'<g class="glow" fill="none" stroke="var(--{art.tone})" style="--tone:var(--{art.tone})">'
-            f"{art.strong}{art.thin}{rings}</g>{art.second}{art.pulses}{art.words}{names}")
+            f"{art.strong}{rings}</g>{art.second}{art.pulses}{art.words}{names}")
 
 
 def draw_graph(shapes, moments, answers):
@@ -378,11 +402,10 @@ def draw_graph(shapes, moments, answers):
     if shapes.seats is None or set(shapes.seats) != names:
         # The loop that is best most often sits together. The others cut across the circle.
         loops = [tuple(answer.path[:-1]) for answer in answers if answer.path]
-        shapes.seats = choose_names(moments[0], list(max(loops, key=loops.count, default=())))
+        loop = list(max(loops, key=loops.count, default=()))
+        shapes.seats = choose_names(moments[0], loop)
         if len(names) > CROWDED:
-            # The steady loops are short, so their currencies sit far apart: side by side they would be a tangle.
-            apart = list(dict.fromkeys(name for loop in answers[0].steady for name in loop["path"]))
-            shapes.seats = spread_out(apart + [name for name in shapes.seats if name not in apart], len(apart))
+            shapes.seats = seat_blocks(shapes.seats, loop, answers[0].steady)
     seats = Seats(shapes.seats)
     labelled = choose_labels(moments[0], seats)
     scenes = [draw_moment(shapes, seats, quotes, answer, labelled)

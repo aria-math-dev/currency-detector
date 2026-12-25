@@ -123,10 +123,19 @@ class Answer:
 
 
 def choose_steady(answers):
-    """Three loops that are often the best with real fees. The map shows them all the time."""
+    """Three loops that are often among the best with real fees. The map shows them all the time.
+
+    Those with trades that the first loop needs often come last, because they would lie on top of each other.
+    """
     seen = Counter(tuple(loop["path"]) for answer in answers for loop in answer.with_fees)
+    used = Counter(frozenset(trade) for answer in answers if answer.path
+                   for trade in zip(answer.path, answer.path[1:]))
+
+    def in_the_way(path):
+        return max(used[frozenset(trade)] for trade in zip(path, path[1:])) > len(answers) / 3
+
     chosen = []
-    for path, _ in seen.most_common():
+    for path, _ in sorted(seen.most_common(), key=lambda item: in_the_way(item[0])):
         if len(chosen) < STEADY and all(set(path) != set(other) for other in chosen):
             chosen.append(path)
     return chosen
