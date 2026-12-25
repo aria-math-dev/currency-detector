@@ -27,7 +27,7 @@ SOURCES = {"forex": ("Simulated forex", "SIMULATED RATE FEED"),
 
 PAPER_EQUITY = 100_000   # pretend dollars, only used with simulated prices
 TICK = 1.2                # seconds each tick of the simulated market is shown
-MAX_DRAWN = 8            # more currencies than this and the labels cover each other
+MAX_DRAWN = 9            # more currencies than this and the labels cover each other
 
 STYLE = """
 :root{color-scheme:dark;--gap:#070b12;--panel:#1d2028;--head:#262a35;--line:#2d323d;--ink:#e8eaee;--soft:#9a9fab;--up:#5ee08a;--down:#e0605c;--bar-up:#55bd7c;--bar-down:#d9605d}
@@ -407,7 +407,6 @@ class Shapes:
         self.view_id = view_id
         self.names = {}
         self.seats = None     # who sits where; kept so the circle does not jump
-        self.places = {}      # label places already worked out
 
     def name(self, points):
         data = path_data(points)
@@ -445,6 +444,9 @@ class Drawing:
                        f'startOffset="{100 * part:.0f}%">{text}</textPath></text>')
 
 
+label_places = {}   # graph layout -> where its labels go
+
+
 def label_spots(points, part):
     """Five points under a label that sits this far along the curve."""
     length = sum(math.dist(points[i], points[i + 1]) for i in range(len(points) - 1))
@@ -455,20 +457,26 @@ def label_spots(points, part):
 
 def spread_labels(curves, fixed):
     """Slide the labels along their curves until each has as much room as it can get."""
-    parts = [0.5] * len(curves)
+    steps = [step / 100 for step in range(20, 82, 2)]
+    # The points under each label, for every place it could take. Worked out once.
+    options = [[label_spots(points, part) for part in steps] for points in curves]
+    chosen = [len(steps) // 2] * len(curves)
     for _ in range(6):
-        for i, points in enumerate(curves):
+        before = list(chosen)
+        for i in range(len(curves)):
             others = list(fixed)
-            for k, other in enumerate(curves):
+            for k in range(len(curves)):
                 if k != i:
-                    others += label_spots(other, parts[k])
+                    others += options[k][chosen[k]]
 
-            def room(part):
-                return min((math.dist(spot, other) for spot in label_spots(points, part) for other in others),
+            def room(place):
+                return min(((x - u) ** 2 + (y - v) ** 2 for x, y in options[i][place] for u, v in others),
                            default=0)
 
-            parts[i] = max((step / 100 for step in range(20, 82, 2)), key=room)
-    return parts
+            chosen[i] = max(range(len(steps)), key=room)
+        if chosen == before:
+            break   # nothing moved, so more rounds change nothing
+    return [steps[place] for place in chosen]
 
 
 def trend_mark(quote):
@@ -569,10 +577,13 @@ def draw_moment(shapes, quotes, path, fee):
         art.grey += art.line(points, f'stroke="{line}" marker-end="url(#grey{shapes.view_id})"')
 
     # The same loop always gets the same label places, so labels stay still.
-    layout = (tuple(seats), tuple(trades), len(shown))
-    if layout not in shapes.places:
-        shapes.places[layout] = spread_labels([points for points, _, _ in art.waiting], art.taken)
-    parts = shapes.places[layout]
+    # Finding them is the slowest part of the screen, so the answers are kept.
+    layout = (tuple(seats), tuple(trades), tuple((quote["base"], quote["quote"]) for quote in shown))
+    if layout not in label_places:
+        if len(label_places) > 200:
+            label_places.clear()
+        label_places[layout] = spread_labels([points for points, _, _ in art.waiting], art.taken)
+    parts = label_places[layout]
     for (points, label, lift), part in zip(art.waiting, parts):
         art.write(points, label, "thin", part, lift)
 

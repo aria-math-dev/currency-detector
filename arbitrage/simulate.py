@@ -10,9 +10,9 @@ MOMENTS = 40    # ticks the demo plays before it starts again
 
 # Rough dollar value of one unit. Only used as a starting point.
 DOLLARS = {"USD": 1, "EUR": 1.0722, "GBP": 1.2543, "JPY": 1 / 149.25,
-           "CHF": 1.1180, "AUD": 0.6522, "NZD": 0.6010, "CAD": 0.7335}
+           "CHF": 1.1180, "AUD": 0.6522, "NZD": 0.6010, "CAD": 0.7335, "INR": 1 / 92.89}
 
-PAIRS = ["USD/JPY", "EUR/USD", "GBP/USD", "EUR/JPY", "NZD/USD", "USD/CHF", "GBP/JPY", "EUR/GBP",
+PAIRS = ["USD/INR", "USD/JPY", "EUR/USD", "EUR/INR", "GBP/USD", "GBP/INR", "JPY/INR", "EUR/JPY", "NZD/USD", "USD/CHF", "GBP/JPY", "EUR/GBP",
          "GBP/NZD", "AUD/USD", "USD/CAD", "EUR/AUD", "GBP/CHF", "AUD/JPY", "AUD/CAD", "CHF/JPY"]
 
 HALF_SPREAD = 0.00004
@@ -24,8 +24,8 @@ GAPS = [
     ({"EUR/USD": -0.0007, "EUR/GBP": 0.0007, "GBP/NZD": 0.0007, "NZD/USD": 0.0007},
      {0: 1, 1: 1.1, 2: 1.2, 3: 1.1, 4: 1.3, 5: 1.2, 6: 1, 7: 1.1, 8: 0.9, 9: 0.7, 10: 0.5, 11: 0.35,
       12: 0.2, 36: 0.3, 37: 0.5, 38: 0.7, 39: 0.9, 40: 1}),
-    # USD -> CHF -> JPY -> AUD -> USD
-    ({"USD/CHF": 0.0006, "CHF/JPY": 0.0006, "AUD/JPY": -0.0006, "AUD/USD": 0.0006},
+    # USD -> INR -> JPY -> AUD -> USD
+    ({"USD/INR": 0.0006, "JPY/INR": -0.0006, "AUD/JPY": -0.0006, "AUD/USD": 0.0006},
      {17: 0.3, 18: 0.6, 19: 0.8, 20: 1, 21: 1.2, 22: 1.1, 23: 1.3, 24: 1.2, 25: 1, 26: 1.1, 27: 0.8,
       28: 0.6, 29: 0.35, 30: 0.2}),
 ]
@@ -54,7 +54,8 @@ def make_series():
         for _ in range(length):
             busy = min(4, max(0.15, busy * dice.uniform(0.6, 1.65)))   # quiet and busy spells
             volume.append(round(busy * dice.uniform(3, 9) * 1_000_000))
-        sizes = (dice.randrange(100, 900) * 1000, dice.randrange(100, 900) * 1000)
+        # Order sizes worth 100,000 to 900,000 dollars, in units of the base currency.
+        sizes = [round(dice.randrange(100, 900) * 1000 / DOLLARS[base]) for _ in range(2)]
         series[pair] = {"close": close, "volume": volume, "sizes": sizes}
     return series
 

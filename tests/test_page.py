@@ -61,7 +61,7 @@ class PageTests(unittest.TestCase):
 
     def test_loop_takes_the_first_seats(self):
         seats, total = choose_names(load_file("snapshot"), ["EUR", "BTC", "LTC"])
-        self.assertEqual((len(seats), len(set(seats)), total), (8, 8, 12))
+        self.assertEqual((len(seats), len(set(seats)), total), (9, 9, 12))
         self.assertEqual(seats[:3], ["LTC", "EUR", "BTC"])
 
     def test_simulated_market(self):
@@ -102,7 +102,12 @@ class PageTests(unittest.TestCase):
             if not paths or paths[-1] != path:
                 paths.append(path)
         first = ["USD", "EUR", "GBP", "NZD", "USD"]
-        self.assertEqual(paths, [first, None, ["USD", "CHF", "JPY", "AUD", "USD"], None, first])
+        self.assertEqual(paths, [first, None, ["USD", "INR", "JPY", "AUD", "USD"], None, first])
+
+    def test_rupee_loop_is_worth_trading(self):
+        loop = find_arbitrage(build_edges(make_forex(23)))[0]
+        self.assertIn("INR", loop["path"])
+        self.assertGreater(loop["max_start"], 100_000)
 
     def test_every_tick_is_on_the_page(self):
         screen = live_page("forex", get_moments("forex"), 0)

@@ -71,7 +71,7 @@ Bad input returns 400. If Binance cannot be reached, 502.
 
 ## Limits
 
-- The demo opens on simulated forex, with planted loops and pretend money. Real prices need `python main.py serve`.
+- The demo opens on simulated forex, including the rupee, with planted loops and pretend money. Binance has no USD/INR pair, so INR appears only there. Real prices need `python main.py serve`.
 - Prices are already a little old when they arrive, and can move between trades.
 - Every scan searches the whole graph again instead of only what changed.
 - Exchange minimum order sizes are not checked.
