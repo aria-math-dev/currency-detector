@@ -131,7 +131,7 @@ class PageTests(unittest.TestCase):
         forex = finished_page("forex", [make_recording_quotes()], 0)
         self.assertIn("LIVE FOREX RATES, LAST PRICE 25 DEC 2026, 07:30 UTC", forex)
         self.assertIn("<th>Most in", forex)
-        self.recording["markets"]["forex"]["newest"] -= 86400
+        self.recording["markets"]["forex"]["newest"] = 1798183800 - 86400
         closed = finished_page("recorded-forex", get_moments("recorded-forex"), 0)
         self.assertIn("FOREX (CLOSED), LAST PRICE 24 DEC 2026, 07:30 UTC", closed)
 
