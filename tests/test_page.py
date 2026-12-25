@@ -68,6 +68,16 @@ class PageTests(unittest.TestCase):
         quotes = [{"base": "A", "quote": "B", "bid": 1, "ask": 1.1}]
         self.assertIn("There are no loops in this market", view(quotes, 0))
 
+    def test_loop_of_five_trades_is_shown(self):
+        # No loop of up to 4 trades pays here. Bellman-Ford finds the one of 5.
+        names = "ABCDE"
+        quotes = [{"base": names[i], "quote": names[(i + 1) % 5], "bid": 1.01, "ask": 1.02} for i in range(5)]
+        screen = view(quotes, 0)
+        self.assertIn(f"{(1.01 ** 5 - 1) * 100:+.4f}%", screen)
+        self.assertIn("at least one loop pays", screen)
+        self.assertIn("There are no loops", view(quotes, 0.02))
+        self.assertIn("no loop of any length pays", view(load_file("snapshot"), 0.001))
+
     def test_loop_takes_the_first_seats(self):
         seats, total = choose_names(load_file("snapshot"), ["EUR", "BTC", "LTC"])
         self.assertEqual((len(seats), len(set(seats)), total), (9, 9, 12))

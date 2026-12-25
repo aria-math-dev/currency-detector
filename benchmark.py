@@ -1,12 +1,15 @@
 """Compare the C++ and Python detectors, then measure the low latency engine.
 
-python benchmark.py        (needs g++)
+python benchmark.py                      (needs g++)
+python benchmark.py logs/prices.txt      only the engine, on real prices from
+                                         python main.py watch --prices logs/prices.txt
 """
 
 import os
 import random
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -14,8 +17,6 @@ from arbitrage.detector import find_negative_cycle
 from arbitrage.graph import build_edges
 
 SOURCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cpp", "main.cpp")
-
-
 LATENCY = os.path.join(os.path.dirname(SOURCE), "latency.cpp")
 
 
@@ -79,8 +80,18 @@ def time_python(edges, repeats):
     return best
 
 
+def measure_latency(folder, prices=()):
+    program = os.path.join(folder, "latency")
+    subprocess.run(["g++", "-O3", "-march=native", "-std=c++17", "-o", program, LATENCY], check=True)
+    subprocess.run([program, *prices], check=True)
+
+
 def main():
     random.seed(1)
+    if len(sys.argv) > 1:
+        with tempfile.TemporaryDirectory() as folder:
+            measure_latency(folder, sys.argv[1:2])
+        return
     print(f"{'currencies':>10} {'edges':>6} {'loop':>5} {'Python us':>12} {'C++ us':>10} {'speedup':>8}")
     with tempfile.TemporaryDirectory() as folder:
         program = compile_cpp(folder)
@@ -93,9 +104,7 @@ def main():
                 print(f"{size:>10} {len(edges):>6} {'yes' if with_loop else 'no':>5} "
                       f"{python_us:>12,.1f} {cpp_us:>10,.2f} {python_us / cpp_us:>7,.0f}x")
         print()
-        latency = os.path.join(folder, "latency")
-        subprocess.run(["g++", "-O3", "-march=native", "-std=c++17", "-o", latency, LATENCY], check=True)
-        subprocess.run([latency], check=True)
+        measure_latency(folder)
 
 
 if __name__ == "__main__":

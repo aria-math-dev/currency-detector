@@ -30,7 +30,7 @@ jobs:
   # Uses real Binance prices, so it can fail when Binance is unreachable.
   live-prices:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Scan live prices once, with order book depth
@@ -48,19 +48,21 @@ jobs:
           curl --silent --max-time 20 -o stream.html "http://127.0.0.1:8000/?source=binance" || true
           grep -q 'id="view2"' stream.html
           grep -q 'prices/s' stream.html   # the prices came from the stream, not from asking
-      - name: Watch every price for two minutes
+      # Both at the same time, so their answers are about the same prices.
+      - name: Watch every price and log every 5 seconds, for five minutes
         run: |
           set -o pipefail
           python3 main.py build
-          python3 main.py watch --fee 0.0001 --minutes 2 | tee watch.txt
+          mkdir -p logs
+          python3 main.py log --days 0.0035 --every 5 &
+          python3 main.py watch --fee 0.0001 --minutes 5 --prices logs/prices.txt | tee watch.txt
+          wait
           grep -q "prices in" watch.txt
-          echo "::notice title=Two minute watch::$(tail -4 watch.txt | tr '\n' ';')"
-      - name: Log live prices for five minutes
-        run: |
-          set -o pipefail
-          python3 main.py log --days 0.0035 --every 5
           python3 main.py study | tee study.txt
-          echo "::notice title=Five minute log::$(tr '\n' ';' < study.txt)"
+          python3 benchmark.py logs/prices.txt | tee speed.txt
+          echo "::notice title=Every price::$(grep -v ' open ' watch.txt | tail -n +2 | tr '\n' ';')"
+          echo "::notice title=Every 5 seconds::$(tr '\n' ';' < study.txt)"
+          echo "::notice title=Speed on real prices::$(tr -s ' ' < speed.txt | tr '\n' ';')"
       - uses: actions/upload-artifact@v4
         with:
           name: live-log

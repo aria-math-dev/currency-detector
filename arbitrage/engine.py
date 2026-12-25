@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 
 from arbitrage import detector
 
@@ -58,6 +59,10 @@ def load():
 library = load()
 
 
+class TooLarge(ValueError):
+    """This market has too many loops to list."""
+
+
 class Engine:
     """The C++ engine for one set of trades. Rates can change, the trades cannot."""
 
@@ -72,7 +77,7 @@ class Engine:
             len(names), count, (ctypes.c_int * count)(*(names[source] for source, _ in trades)),
             (ctypes.c_int * count)(*(names[target] for _, target in trades)))
         if not self.handle:
-            raise ValueError("this market is too large for the engine")
+            raise TooLarge("this market has too many loops to list")
 
     def __del__(self):
         if library is not None and getattr(self, "handle", None):   # library is gone while Python shuts down
@@ -104,41 +109,54 @@ class Engine:
 
 
 engines = {}   # trades -> Engine, because listing the loops is the slow part
+using = threading.Lock()   # an engine holds one set of rates, so one question at a time
 
 
-def prepare(edges):
-    """The engine for these edges with their rates set, and the edges it numbers."""
+def ask(edges, question):
+    """Load these rates into the engine for these trades, then return question(engine).
+
+    Also returns the edges, in the order the engine numbers them. The lock is
+    held for both steps. Without it, a second visitor with another fee could
+    change the rates between loading and asking.
+    """
     best = {}
     for edge in edges:   # with several edges for one trade, only the best rate matters
         trade = (edge.source, edge.target)
         if trade not in best or edge.rate > best[trade].rate:
             best[trade] = edge
     key = tuple(best)
-    engine = engines.pop(key, None) or Engine(key)
-    while len(engines) >= 8:
-        del engines[next(iter(engines))]   # the one unused for longest
-    engines[key] = engine
     chosen = list(best.values())
-    engine.set([edge.rate for edge in chosen])
-    return engine, chosen
+    with using:
+        engine = engines.pop(key, None) or Engine(key)
+        while len(engines) >= 8:
+            del engines[next(iter(engines))]   # the one unused for longest
+        engines[key] = engine
+        engine.set([edge.rate for edge in chosen])
+        return question(engine), chosen
 
 
 def find_arbitrage(edges, max_loops=5):
-    """Same answer as detector.find_arbitrage."""
+    """Same answer as detector.find_arbitrage, also for markets with too many loops to list."""
     if library is None or not edges:
         return detector.find_arbitrage(edges, max_loops)
-    engine, chosen = prepare(edges)
-    loops = engine.best(max_loops)
-    if not loops:
-        return detector.find_arbitrage(edges, max_loops)   # perhaps a longer loop pays
-    return [detector.describe_loop([chosen[i] for i in loop]) for loop in loops]
+    try:
+        loops, chosen = ask(edges, lambda engine: engine.best(max_loops))
+        cycles = [[chosen[i] for i in loop] for loop in loops]
+    except TooLarge:
+        cycles = []
+    if not cycles:
+        # No short loop pays, or there are too many to list. Bellman-Ford does
+        # not list loops, so it can still say if one of any length pays.
+        cycle = detector.find_negative_cycle(edges)
+        cycles = [cycle] if cycle else []
+    return [detector.describe_loop(cycle) for cycle in cycles]
 
 
 def break_even_fee(edges_without_fee):
     """Same answer as detector.break_even_fee."""
     if library is None or not edges_without_fee:
         return detector.break_even_fee(edges_without_fee)
-    return prepare(edges_without_fee)[0].break_even()
+    return ask(edges_without_fee, lambda engine: engine.break_even())[0]
 
 
 def rank_loops(edges, want=8):
@@ -148,8 +166,8 @@ def rank_loops(edges, want=8):
     loses the spread.
     """
     if library is not None and edges:
-        engine, chosen = prepare(edges)
-        loops = [[chosen[i] for i in loop] for loop in engine.best(want, 3, math.inf)]
+        numbers, chosen = ask(edges, lambda engine: engine.best(want, 3, math.inf))
+        loops = [[chosen[i] for i in loop] for loop in numbers]
     else:
         loops = [loop for loop in detector.all_profitable_loops(edges, lowest=0) if len(loop) >= 3]
         loops.sort(key=lambda loop: sum(edge.weight for edge in loop))

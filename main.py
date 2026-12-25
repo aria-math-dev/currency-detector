@@ -2,7 +2,7 @@
 python main.py build
 python main.py serve [--host 127.0.0.1] [--port 8000]
 python main.py page
-python main.py watch [--fee 0.0002] [--minutes 5] [--file logs/gaps.csv]
+python main.py watch [--fee 0.0002] [--minutes 5] [--file logs/gaps.csv] [--prices logs/prices.txt]
 python main.py log [--days 7] [--every 60] [--fee 0.001] [--file logs/prices.csv]
 python main.py study [--file logs/prices.csv]"""
 
@@ -15,9 +15,10 @@ from arbitrage.depth import best_amount, fetch_trades
 from arbitrage import engine
 from arbitrage.logger import log_prices
 from arbitrage.page import saved_page
-from arbitrage.rates import SOURCES, RatesUnavailable, get_quotes
+from arbitrage.paper import fetch_rules
+from arbitrage.rates import SOURCES, RatesUnavailable, fetch_binance, get_quotes
 from arbitrage.stream import PriceStream
-from arbitrage.study import length_of, read_log, save_study, study
+from arbitrage.study import length_of, lifetime_text, read_log, save_study, study
 from arbitrage.watch import watch
 
 
@@ -43,6 +44,7 @@ def main():
     watch_command.add_argument("--fee", type=float, default=0.0002)
     watch_command.add_argument("--minutes", type=float, default=5)
     watch_command.add_argument("--file", help="also add each gap to this CSV file")
+    watch_command.add_argument("--prices", help="also save every price, for the speed test")
     log_command = commands.add_parser("log", help="record live scans to a CSV file")
     log_command.add_argument("--days", type=float, default=7)
     log_command.add_argument("--every", type=float, default=60, help="seconds between scans")
@@ -79,8 +81,10 @@ def main():
             sys.exit("Error: this needs the C++ engine. Run: python main.py build")
         try:
             print("Watching every price. Ctrl+C stops early.")
-            _, summary = watch(PriceStream(), options.fee, options.minutes * 60, options.file)
-        except ValueError as error:
+            rules = fetch_rules(fetch_binance())
+            _, summary = watch(PriceStream(), options.fee, options.minutes * 60, options.file, rules,
+                               options.prices)
+        except (ValueError, RatesUnavailable) as error:
             sys.exit(f"Error: {error}")
         print("\n".join(summary))
         return
@@ -109,8 +113,8 @@ def main():
         print(f"  highest fee any loop could survive: {result['highest_fee']:g}%")
         if result["rechecked"]:
             print(f"  loops still paying a second later, before fees: {result['still_there']:g}%")
-        if result["median_lifetime"] is not None:
-            print(f"  a loop stays the best one for {result['median_lifetime']:g} seconds (median)")
+        if result["lifetimes"]:
+            print(f"  a loop stays the best one for {lifetime_text(result)} (median)")
         print("Saved to data/study.json and docs/index.html")
         return
 

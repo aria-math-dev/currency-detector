@@ -61,6 +61,8 @@ def study(rows):
     found = [row for row in good if row["gross_path"]]
     checked = [row for row in found if row["gross_recheck_percent"]]
     lifetimes = loop_lifetimes(rows)
+    pauses = [(b["time"] - a["time"]).total_seconds() for a, b in zip(rows, rows[1:])]
+    every = round(median(pauses), 1) if pauses else 0
 
     hours = []
     for hour in range(24):
@@ -79,12 +81,13 @@ def study(rows):
         # A loop pays at a fee when its break-even fee is higher than that fee.
         "fees": [[fee, share(sum(limit > fee for limit in limits), len(good))] for fee in FEE_LEVELS],
         "highest_fee": round(max(limits), 5), "median_fee": round(median(limits), 5),
+        "every": every,
         "rechecked": len(checked),
         "still_there": share(sum(float(row["gross_recheck_percent"]) > 0 for row in checked), len(checked)),
         "lifetimes": len(lifetimes),
         "median_lifetime": median(lifetimes) if lifetimes else None,
         "lasting": [[seconds, share(sum(life >= seconds for life in lifetimes), len(lifetimes))]
-                    for seconds in LIFETIMES],
+                    for seconds in LIFETIMES if seconds >= 2 * every],
         "hours": hours,
         "currencies": [[name, share(times, len(found))] for name, times in common],
     }
@@ -101,6 +104,13 @@ def load_study():
         return None
     with open(STUDY_FILE, encoding="utf-8") as file:
         return json.load(file)
+
+
+def lifetime_text(result):
+    """The usual lifetime, unless the scans were too far apart to measure it."""
+    if result["median_lifetime"] < 3 * result["every"]:
+        return f"less than {3 * result['every']:g} s, too short for scans {result['every']:g} s apart"
+    return f"{result['median_lifetime']:g} s"
 
 
 def length_of(result):

@@ -7,6 +7,7 @@ import os
 import shutil
 import socket
 import struct
+import subprocess
 import tempfile
 import threading
 import time
@@ -164,6 +165,32 @@ class WatchTests(unittest.TestCase):
         watcher.reset(quotes)
         watcher.reset(fresh())   # reconnected
         self.assertEqual([row["seen_to_close"] for row in rows], ["no"])
+
+    def test_looking_now_and_then(self):
+        with patch("arbitrage.watch.time.monotonic", side_effect=[0, 0, 6, 6, 16, 16, 17]):
+            watcher = Watcher(0, lambda row: None)
+            watcher.reset(fresh())                          # looks are due at 5, 10, 15, ...
+            watcher.on_price(0, q("A", "B", 1.05, 1.06))    # at 6: the look at 5 saw no gap
+            watcher.on_price(0, q("A", "B", 1.00, 1.01))    # at 16: those at 10 and 15 did
+            watcher.end(17, seen=False)
+        self.assertEqual((watcher.looks, watcher.looks_open), (3, 2))
+        self.assertIn("66.67% (3 looks)", " ".join(watcher.summary([])))
+
+    def test_saved_prices_run_through_the_speed_test(self):
+        watcher = Watcher(0, lambda row: None, keep_prices=True)
+        watcher.reset(fresh())
+        for i in range(50):
+            watcher.on_price(0, q("A", "B", 1.00 + i / 1000, 1.01 + i / 1000))
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "prices.txt")
+            watcher.save_prices(path)
+            program = os.path.join(folder, "latency")
+            subprocess.run(["g++", "-O1", "-std=c++17", "-o", program, "cpp/latency.cpp"], check=True)
+            output = subprocess.run([program, path], check=True, capture_output=True, text=True).stdout
+        self.assertIn("Real prices, 3 currencies, 3 pairs", output)
+        self.assertIn("memory allocations in 100 prices: 0", output)
+        watcher.reset(fresh())
+        self.assertIsNone(watcher.kept)   # prices were missed
 
     def test_watching_a_stream(self):
         server = FakeBinance([[0.2, price("AB", 1.05, 1.06), 0.1, price("AB", 1.0, 1.01), 2.0]])

@@ -7,7 +7,7 @@ from arbitrage.detector import reprice
 from arbitrage.formats import colour, day_change, number, percent, price_turns, signed, turns
 from arbitrage.graph import build_edges
 from arbitrage.simulate import MOMENTS, SERIES, STEPS
-from arbitrage.study import length_of
+from arbitrage.study import length_of, lifetime_text
 
 PAPER_EQUITY = 100_000   # pretend dollars, only used with simulated prices
 
@@ -236,7 +236,17 @@ def draw_loops(ranked):
     return f"<h2>{title}</h2><table><tr><th>Trades<th>Profit or loss<th>Most in<th>Result{rows}</table>"
 
 
-def draw_proof(path, edges):
+def draw_verdict(cycle):
+    """What Bellman-Ford says about loops of every length."""
+    if cycle is None:
+        return "no loop of any length pays"
+    path = [cycle[0].source] + [edge.target for edge in cycle]
+    gain = percent((math.exp(-sum(edge.weight for edge in cycle)) - 1) * 100)
+    return (f"at least one loop pays. It stops at the first one it meets, "
+            f"{escape(' > '.join(path))} ({gain}); the table above ranks the rest")
+
+
+def draw_proof(path, edges, cycle):
     """The sum Bellman-Ford does: a loop pays when its weights add up to less than zero."""
     if path is None:
         return ""
@@ -255,11 +265,12 @@ def draw_proof(path, edges):
         verdict = "below zero, so this is a negative cycle and the loop pays"
     else:
         verdict = "not below zero, so the loop loses money"
-    return (f'<section class="loops" tabindex="0" aria-label="Why"><h2>Why: the weights of this loop</h2><table>'
+    return (f'<section class="loops" tabindex="0" aria-label="Why"><h2>Why: the weights of the best loop</h2><table>'
             f"<tr><th>Trade<th>Rate after fee<th>Weight = &minus;log(rate)<th>Running total{rows}</table>"
             f'<p class="note">The total is <b class="{colour(-total)}">{signed(total)}</b>, {verdict}. '
             f"Turned back into money: e<sup>{signed(-total)}</sup> &minus; 1 = "
-            f"{percent((math.exp(-total) - 1) * 100)}.</p></section>")
+            f"{percent((math.exp(-total) - 1) * 100)}.</p>"
+            f'<p class="note">Bellman-Ford, checking all {len(edges)} trades: {draw_verdict(cycle)}.</p></section>')
 
 
 def draw_study(result):
@@ -272,7 +283,7 @@ def draw_study(result):
     if result["rechecked"]:
         facts.append(("Loops still paying a second later, before fees", f"{result['still_there']:g}%"))
     if result["lifetimes"]:
-        facts.append(("Usual (median) time as the best loop", f"{result['median_lifetime']:g} s"))
+        facts.append(("Usual (median) time as the best loop", lifetime_text(result)))
         facts += [(f"Best loops lasting {seconds} s or more", f"{part:g}%") for seconds, part in result["lasting"]]
     facts.append(("Currencies seen most in loops", ", ".join(escape(name) for name, _ in result["currencies"][:4])))
     rows = "".join(f"<tr><td>{name}<td>{value}" for name, value in facts)

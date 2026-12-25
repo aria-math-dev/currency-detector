@@ -3,6 +3,7 @@ import math
 import random
 import shutil
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 from arbitrage import detector, engine
@@ -70,6 +71,31 @@ class EngineTests(unittest.TestCase):
         self.same(build_edges([q("A", "B", 1.00, 1.01), q("A", "B", 1.03, 1.04)]))   # two quotes, one pair
         long_loop = [q("A", "B", 2, 2), q("B", "C", 2, 2), q("C", "D", 2, 2), q("D", "E", 2, 2), q("E", "A", 2, 2)]
         self.assertAlmostEqual(engine.find_arbitrage(build_edges(long_loop))[0]["profit_percent"], 3100)
+
+    def test_two_visitors_with_different_fees(self):
+        # Both use the same engine. Each must still get the answer for its own fee.
+        markets = [build_edges(make_forex(4), fee) for fee in (0, 0.001)]
+        right = [[loop["path"] for loop in engine.find_arbitrage(edges)] for edges in markets]
+        self.assertNotEqual(*right)
+        wrong = []
+
+        def visit(edges, expected):
+            for _ in range(5000):
+                if [loop["path"] for loop in engine.find_arbitrage(edges)] != expected:
+                    wrong.append(1)
+
+        with ThreadPoolExecutor() as pool:
+            for _ in range(2):
+                list(pool.map(visit, markets, right))
+        self.assertEqual(len(wrong), 0)
+
+    def test_too_many_loops_to_list(self):
+        market = random_market([f"C{i}" for i in range(12)], share=1)
+        edges = build_edges(market)
+        with patch("arbitrage.engine.Engine", side_effect=engine.TooLarge), patch.dict(engine.engines, clear=True):
+            loops = engine.find_arbitrage(edges)
+        self.assertEqual(len(loops), 1)
+        self.assertGreater(loops[0]["profit_percent"], 0)
 
     def test_ticks_find_the_best_loop_through_the_changed_trade(self):
         random.seed(5)

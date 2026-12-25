@@ -13,6 +13,7 @@ import os
 from html import escape
 
 from arbitrage.circle import Shapes, draw_graph
+from arbitrage.detector import describe_loop, find_negative_cycle
 from arbitrage.engine import break_even_fee, rank_loops
 from arbitrage.formats import fee_name, turns
 from arbitrage.graph import build_edges
@@ -53,6 +54,13 @@ class Answer:
         self.limit = break_even_fee(without_fee)
         # The best loops, paying or not, so a losing market shows its loss.
         self.ranked = rank_loops(self.edges)
+        # Bellman-Ford has no length limit, so it also notices a loop of 5 or more trades.
+        self.cycle = find_negative_cycle(self.edges)
+        if self.cycle and not (self.ranked and self.ranked[0]["profit_percent"] > 0):
+            loop = describe_loop(self.cycle)
+            self.ranked.insert(0, loop)
+            gain = 1 + loop["profit_percent"] / 100
+            self.limit = max(self.limit, 1 - (1 - fee) * gain ** (-1 / len(self.cycle)))
         self.path = None
         if self.ranked:
             self.path = self.ranked[0]["path"]
@@ -77,7 +85,7 @@ def draw_view(source, moments, fee, view_id, menu, controls, seats=None):
     status = turns([f"<dl>{status_numbers(source, answer)}</dl>"
                     for answer in answers])
     loops = turns([draw_loops(answer.ranked) for answer in answers])
-    proof = turns([draw_proof(answer.path, answer.edges) or "<section></section>" for answer in answers])
+    proof = turns([draw_proof(answer.path, answer.edges, answer.cycle) or "<section></section>" for answer in answers])
     study = "" if source in ("forex", "sample") else draw_study(load_study())
     shapes_used = shapes.draw()
     return (f"{shapes_used}{menu}{draw_feed(moments, SOURCES[source][1])}{draw_side(moments, answers, view_id)}<main>"

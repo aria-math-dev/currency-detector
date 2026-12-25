@@ -3,10 +3,11 @@ import re
 import unittest
 from datetime import datetime, timedelta, timezone
 
+from arbitrage.detector import find_negative_cycle
 from arbitrage.graph import build_edges
 from arbitrage.panels import draw_proof, draw_study
 from arbitrage.rates import load_file
-from arbitrage.study import loop_lifetimes, study
+from arbitrage.study import lifetime_text, loop_lifetimes, study
 
 START = datetime(2026, 12, 25, 10, 0, tzinfo=timezone.utc)
 
@@ -45,6 +46,14 @@ class StudyTests(unittest.TestCase):
         self.assertIsNone(result["hours"][11])
         self.assertIn("4 scans", draw_study(result))
 
+    def test_scans_too_far_apart_to_measure_a_lifetime(self):
+        rows = [row(5 * i, path) for i, path in enumerate("XABCD")]
+        result = study(rows)
+        self.assertEqual(lifetime_text(result), "less than 15 s, too short for scans 5 s apart")
+        self.assertIn("too short for scans", draw_study(result))
+        rows = [row(5 * i, path) for i, path in enumerate("XAAAAAABBBBBBC")]
+        self.assertEqual(lifetime_text(study(rows)), "30 s")
+
     def test_empty(self):
         self.assertEqual(draw_study(None), "")
         with self.assertRaises(ValueError):
@@ -53,9 +62,9 @@ class StudyTests(unittest.TestCase):
     def test_proof_matches_the_detector(self):
         path = ["EUR", "GBP", "USD", "EUR"]
         edges = build_edges(load_file("sample"))
-        proof = draw_proof(path, edges)
+        proof = draw_proof(path, edges, find_negative_cycle(edges))
         self.assertIn("so this is a negative cycle", proof)
         self.assertIn("+1.2076%", proof)
         total = float(re.search(r"The total is <b[^>]*>(\S+)</b>", proof)[1].replace("\u2212", "-"))
         self.assertAlmostEqual(total, -math.log(0.8699 * 1.2799 / 1.1001), places=6)
-        self.assertIn("loses money", draw_proof(path, build_edges(load_file("sample"), 0.01)))
+        self.assertIn("loses money", draw_proof(path, build_edges(load_file("sample"), 0.01), None))
