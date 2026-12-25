@@ -3,9 +3,7 @@
 import math
 from html import escape
 
-from arbitrage.detector import reprice
 from arbitrage.formats import MOMENTS, STEPS, colour, day_change, fee_words, number, percent, price_turns, signed, turns
-from arbitrage.graph import build_edges
 from arbitrage.paper import dollars
 from arbitrage.study import length_of, lifetime_text
 
@@ -177,25 +175,48 @@ def draw_tracks(track, pair, fee, film):
     return charts
 
 
-def draw_market_chart(quotes):
-    known = [quote for quote in quotes if day_change(quote) is not None]
-    if known:
-        return draw_chart(f"24 hour change, {len(known)} pairs", [day_change(quote) for quote in known],
-                          [f"{quote['base']}/{quote['quote']}" for quote in known], 2)
-    return draw_chart("Cost of the spread, by pair",
-                      [-(quote["ask"] / quote["bid"] - 1) * 100 for quote in quotes],
-                      [f"{quote['base']}/{quote['quote']}" for quote in quotes], 3)
+def draw_market_chart(quotes, prices, count):
+    """One bar per pair: how far its price moved in the last STEPS ticks. The bars change at each of `count` ticks.
+
+    prices: {pair: middle price} per tick, oldest first, the shown ticks last.
+    """
+    pairs = [f"{quote['base']}/{quote['quote']}" for quote in quotes]
+    moves = []
+    for now in range(len(prices) - count, len(prices)):
+        before = prices[max(0, now - STEPS)]
+        moves.append([(prices[now][pair] / before[pair] - 1) * 100 if pair in before and pair in prices[now] else 0
+                      for pair in pairs])
+    # One scale for all the ticks, so a bar only moves when its price does.
+    top = max(0, max(map(max, moves)))
+    bottom = min(0, min(map(min, moves)))
+    size = (top - bottom) or 1
+    zero = 100 * top / size
+    pictures = []
+    for tick in moves:
+        paths = {"up": "", "down": ""}
+        for place, move in enumerate(tick):
+            if move:
+                paths[colour(move)] += f"M{place + .5} {zero:.1f}V{zero - 100 * move / size:.1f}"
+        pictures.append(f'<svg viewBox="0 0 {len(pairs)} 100" preserveAspectRatio="none">'
+                        + "".join(f'<path d="{path}" stroke="var(--bar-{tone})" stroke-width=".7"/>'
+                                  for tone, path in paths.items() if path) + "</svg>")
+    names = ""   # invisible, for the box that appears when you point at a bar
+    for quote, pair in zip(quotes, pairs):
+        day = day_change(quote)
+        names += f'<i title="{escape(pair)}{"" if day is None else f", 24 hours {percent(day, 2)}"}"></i>'
+    ends = "".join(f"<span>{percent(value, 3) if value else 0}</span>" for value in (top, bottom))
+    return (f'<section class="chart"><h2>Change in {STEPS} ticks, {len(pairs)} pairs</h2><div class="plot">'
+            f'<div class="moves">{turns(pictures)}<div class="bars" aria-hidden="true">{names}</div></div>'
+            f'<div class="axis">{ends}</div></div></section>')
 
 
-def draw_fee_chart(path, quotes, limit):
-    if path is None:
+def draw_fee_chart(by_fee, everything):
+    """by_fee: (fee, profit of the best loop at that fee), lowest fee first. Up to the break-even fee it pays."""
+    if not by_fee:
         return '<section class="chart"><h2>No loops in this market</h2></section>'
-    span = limit * 2 or 0.0004   # with nothing to lose, show fees up to 0.04%
-    fees = [span * step / 40 for step in range(41)]
-    # Rounded, and + 0.0 turns -0.0 into 0.0, so the break-even bar never flips its sign.
-    values = [round(reprice(path, build_edges(quotes, fee)), 9) + 0.0 for fee in fees]
-    return draw_chart(f"Loop profit or loss, fee 0 to {number(fees[-1] * 100, 3)}%", values,
-                      [f"Fee {number(fee * 100, 3)}%:" for fee in fees], 4)
+    name = "Best loop" if everything else "Best loop without the rupee"
+    return draw_chart(f"{name}, fee 0 to {number(by_fee[-1][0] * 100, 3)}%", [gain for _, gain in by_fee],
+                      [f"Fee {number(fee * 100, 3)}%:" for fee, _ in by_fee], 4)
 
 
 # ---------- tables and numbers
@@ -334,7 +355,7 @@ def draw_paper(paper):
         rows += (f'<tr><td>{row["delay"] * 1000:.0f} ms{HERE if row["here"] else ""}<td>{row["finished"]}<td>{row["broken"]}<td>{row["missed"]}'
                  f'<td>{row["refused"]}<td class="{colour(row["dollars"])}">'
                  f'{money} USDT')
-    return (f'<section class="loops" tabindex="0" aria-label="Paper trades"><h2>Could you have taken the money? '
+    return (f'<section class="loops" tabindex="0" aria-label="Paper trades"><h2>Finished test: could you have taken the money? '
             f'{paper["seconds"] / 60:.0f} minutes of trading on paper</h2><table><tr><th>Delay of an order<th>Finished'
             f"<th>Broken off halfway<th>Price already gone<th>Too small<th>Result{rows}</table>"
             f'<p class="note">{paper["gaps"]} gaps of at least {paper["least"] * 100:g} cent each, '

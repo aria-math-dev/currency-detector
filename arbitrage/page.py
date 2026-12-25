@@ -54,14 +54,45 @@ FADES = ('<svg width="0" height="0" style="position:absolute" aria-hidden="true"
                    for tone in ("up", "down", "still")) + "</svg>")
 
 
+def same_fee(quotes):
+    """The quotes where every trade can have the same fee.
+
+    The rupee's exchange always charges more, so its pairs are left out. If a
+    market has no others, the question becomes: what if it charged this little?
+    """
+    return ([quote for quote in quotes if not quote.get("least_fee")]
+            or [{**quote, "least_fee": 0} for quote in quotes])
+
+
+profit_lists = {}   # prices -> the profit at each fee, because every fee setting shows the same chart
+
+
+def profit_by_fee(quotes, limit):
+    """(fee, profit of the best loop at that fee), from no fee to twice the break-even fee."""
+    key = tuple((quote["base"], quote["quote"], quote["bid"], quote["ask"]) for quote in quotes)
+    found = profit_lists.get(key)
+    if found is None:
+        found = []
+        for step in range(21):
+            fee = (limit * 2 or 0.0004) * step / 20   # with nothing to lose, show fees up to 0.04%
+            best = rank_loops(build_edges(quotes, fee), 1)[0]
+            if best:   # rounded, and + 0.0 turns -0.0 into 0.0, so the break-even bar never flips its sign
+                found.append((fee, round(best[0]["profit_percent"], 9) + 0.0))
+        if len(profit_lists) > 200:
+            profit_lists.clear()   # another visitor may do this too, so found is kept here
+        profit_lists[key] = found
+    return found
+
+
 class Answer:
     """What the detector says about one tick."""
 
     def __init__(self, quotes, fee, real_fee=0.001):
-        # An exchange that always charges more is left out here, unless fees are left out altogether.
-        without_fee = build_edges([quote for quote in quotes if fee == 0 or not quote.get("least_fee")])
         self.edges = build_edges(quotes, fee)
-        self.limit = break_even_fee(without_fee)
+        alike = same_fee(quotes)
+        self.limit = break_even_fee(build_edges(alike))
+        self.by_fee = profit_by_fee(alike, self.limit)
+        self.whole_market = len(alike) == len(quotes)
         # The best loops, paying or not, so a losing market shows its loss.
         self.ranked, self.finished = rank_loops(self.edges)
         self.currencies = len({edge.source for edge in self.edges})
@@ -108,16 +139,18 @@ class Past:
         self.seats = None             # who sits where, so the circle keeps its order
         self.pair = None              # the pair in the price chart
         self.track = deque(maxlen=STEPS)   # (best gain, after real fees, price of the pair) per tick
+        self.prices = deque(maxlen=STEPS + MOMENTS)   # {pair: middle price} per tick
 
-    def watch(self, quotes):
+    def watch(self):
         """The price of one well known pair, the same one all the time."""
-        prices = {f"{quote['base']}/{quote['quote']}": middle_price(quote) for quote in quotes}
+        prices = self.prices[-1]
         if self.pair is None:
             self.pair = next((pair for pair in ("BTC/USDT", "EUR/USD") if pair in prices), next(iter(prices)))
         return prices.get(self.pair, self.track[-1][2] if self.track else 1.0)
 
     def add(self, quotes, gain, real):
-        self.track.append((gain, real, self.watch(quotes)))
+        self.prices.append({f"{quote['base']}/{quote['quote']}": middle_price(quote) for quote in quotes})
+        self.track.append((gain, real, self.watch()))
 
 
 def real_fee_of(source):
@@ -145,14 +178,15 @@ def draw_view(source, moments, fee, view_id, menu, controls, past=None):
     shapes.seats = past.seats
     graph = draw_graph(shapes, moments, answers)
 
-    fees = turns([draw_fee_chart(answer.path, tick, answer.limit) for tick, answer in zip(moments, answers)])
+    fees = turns([draw_fee_chart(answer.by_fee, answer.whole_market) for answer in answers])
     track = list(past.track)
     for tick, answer in zip(moments, answers):
         if answer.ranked:
             past.add(tick, answer.ranked[0]["profit_percent"], answer.ranked[0]["real_percent"])
             track.append(past.track[-1])
-    charts = ""
+    charts = moves = ""
     if track:
+        moves = draw_market_chart(quotes, list(past.prices), min(len(moments), len(past.prices)))
         film = len(moments) > 1
         charts = draw_tracks(track if film else track[-STEPS:], past.pair, fee, film)
     past.seats = shapes.seats
@@ -168,7 +202,7 @@ def draw_view(source, moments, fee, view_id, menu, controls, past=None):
     return (f"{shapes_used}{menu}{draw_feed(moments, feed_title(source, quotes))}{draw_side(moments, answers, view_id)}<main>"
             f'<div class="charts" id="charts{view_id}">{charts}</div>'
             f'<div class="desk" id="desk{view_id}"><div class="status">{status}{controls}</div>{key}{graph}</div>'
-            f'<div class="charts two" id="fees{view_id}">{fees}{draw_market_chart(quotes)}</div>'
+            f'<div class="charts two" id="fees{view_id}">{fees}{moves}</div>'
             f'<div class="loops" id="loops{view_id}" tabindex="0" aria-label="Loops">{loops}</div>'
             f"{study}{proof}</main>")
 

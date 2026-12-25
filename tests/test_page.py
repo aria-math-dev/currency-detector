@@ -8,7 +8,8 @@ from arbitrage.engine import find_arbitrage
 from arbitrage.graph import build_edges
 from arbitrage.circle import choose_names, spread_out
 from arbitrage.formats import day_change, number, price, turns
-from arbitrage.page import Past, draw_view, error_page, finished_page, get_moments, live_update, saved_page
+from arbitrage.page import Answer, Past, draw_view, error_page, finished_page, get_moments, live_update, saved_page
+from arbitrage.panels import draw_market_chart
 from arbitrage.rates import load_file
 from arbitrage.record import RECORDING, pack, unpack
 from tests.made_up import MOMENTS, STEPS, make_forex, make_recording
@@ -95,6 +96,24 @@ class PageTests(unittest.TestCase):
         self.assertGreaterEqual(second.count("stroke-dasharray"), 3)
         self.assertNotIn('class="glow real"', view(load_file("snapshot"), 0.001))   # the same loop twice
 
+    def test_fee_chart_pays_up_to_the_break_even_fee(self):
+        answer = Answer(load_file("snapshot"), 0.001)
+        fees, gains = zip(*answer.by_fee)
+        self.assertAlmostEqual(fees[10], answer.limit)
+        self.assertTrue(all(gain > 0 for gain in gains[:10]))
+        self.assertAlmostEqual(gains[10], 0, places=6)
+        self.assertTrue(all(gain < 0 for gain in gains[11:]))
+
+    def test_every_pair_moves_with_every_tick(self):
+        quotes = load_file("snapshot")[:2]
+        names = [f"{quote['base']}/{quote['quote']}" for quote in quotes]
+        chart = draw_market_chart(quotes, [{names[0]: 100, names[1]: 100}, {names[0]: 101, names[1]: 99}], 2)
+        still, moved = chart.split("<svg")[1:]
+        self.assertNotIn("<path", still)
+        self.assertIn("var(--bar-up)", moved)
+        self.assertIn("var(--bar-down)", moved)
+        self.assertIn("<span>+1.000%</span><span>\u22121.000%</span>", chart)
+
     def test_short_loops_are_spread_out(self):
         names = [str(i) for i in range(18)]
         seats = spread_out(names, 3)
@@ -165,8 +184,8 @@ class PageTests(unittest.TestCase):
         quotes = [{"base": a, "quote": b, "bid": 1.01, "ask": 1.02} for a, b in ("AB", "BC", "CA")]
         self.assertIn("<dt>Break-even</dt><dd>0.99%", view(quotes, 0.001))
         quotes[0]["least_fee"] = 0.05
-        self.assertIn("<dt>Break-even</dt><dd>0.99%", view(quotes, 0))
-        self.assertIn("<dt>Break-even</dt><dd>0%", view(quotes, 0.001))
+        for fee in (0, 0.001):   # the same answer whatever fee was chosen
+            self.assertIn("<dt>Break-even</dt><dd>0%", view(quotes, fee))
 
     def test_the_recorded_page_says_when_and_how_trading_went(self):
         screen = finished_page("recorded", get_moments("recorded"), 0.0001)
@@ -185,7 +204,9 @@ class PageTests(unittest.TestCase):
         quotes = copy.deepcopy(load_file("snapshot"))
         del quotes[3]["open"]
         self.assertIsNone(day_change(quotes[3]))
-        self.assertIn("32 pairs", view(quotes, 0))
+        screen = view(quotes, 0)
+        self.assertIn("33 pairs", screen)
+        self.assertEqual(screen.count(", 24 hours "), 32)
 
     def test_every_tick_is_on_the_page(self):
         moments = get_moments("recorded")

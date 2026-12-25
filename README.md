@@ -54,7 +54,7 @@ python -m unittest                           # tests
 
 It first tries short loops, then longer ones. Finding the single best loop of any length is NP-hard, so in a very wild market it can run out of steps. Then the screen says up to which length it is complete, and Bellman-Ford still says whether anything pays.
 
-**Break-even fee.** The highest fee any loop could survive follows from the lowest average weight per trade, which Karp's algorithm finds for loops of every length.
+**Break-even fee.** The highest fee any loop could survive follows from the lowest average weight per trade, which Karp's algorithm finds for loops of every length. Rupee pairs are left out of it, because their exchange always charges more.
 
 Bellman-Ford takes `O(V * E)` at worst, but stops at the first pass that finds a cycle or changes nothing.
 
