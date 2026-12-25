@@ -362,6 +362,25 @@ def draw_paper(paper):
             f'{paper["budget"]:,} USDT per loop. An ordinary Binance account pays 0.1%.</p></section>')
 
 
+def draw_history(result, rows):
+    """What weeks of real trades say, for each fee."""
+    if not result:
+        return ""
+    days = result["days"]
+    table = ""
+    for row in rows:
+        tried = row["tried"]
+        table += (f'<tr><td>{number(row["fee"] * 100, 3)}%<td>{row["open"]:,.0f} ({number(row["share"], 3)}%)<td>{tried:,}'
+                  + (f'<td>{row["won"]:.1f}%<td class="{colour(row["average"])}">{percent(row["average"], 4)}'
+                     f'<td>{row["good_days"]} of {len(days)}' if tried else "<td>none<td>none<td>none"))
+    trades = sum(day["trades"] for day in days)
+    return (f'<section class="loops" tabindex="0" aria-label="Past weeks"><h2>Would it have paid? {len(days)} days of real '
+            f'trades, {days[0]["date"]} to {days[-1]["date"]}</h2><table><tr><th>Fee per trade<th>Seconds in which a loop paid'
+            f"<th>Tried one second later<th>Tries that won<th>Average per try<th>Days with a profit{table}</table>"
+            f'<p class="note">{trades:,} trades on Binance, loops of 3 trades. Prices can move within a second, so this '
+            f"finds too many loops rather than too few. An ordinary Binance account pays 0.1%.</p></section>")
+
+
 def draw_study(result):
     """Results of a recorded log. Drawn only when a log has been studied."""
     if result is None:

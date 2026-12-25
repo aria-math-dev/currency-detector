@@ -19,7 +19,8 @@ from arbitrage.detector import describe_loop, find_negative_cycle, reprice
 from arbitrage.engine import break_even_fee, loops_through, rank_loops
 from arbitrage.formats import MOMENTS, STEPS, fee_name, middle_price, turns
 from arbitrage.graph import build_edges
-from arbitrage.panels import (draw_fee_chart, draw_feed, draw_key, draw_loops, draw_market_chart, draw_paper,
+from arbitrage.history import add_up, load_history
+from arbitrage.panels import (draw_fee_chart, draw_feed, draw_history, draw_key, draw_loops, draw_market_chart, draw_paper,
                               draw_proof, draw_side, draw_study, draw_tracks, status_numbers)
 from arbitrage.rates import get_quotes
 from arbitrage.record import load_recording, unpack
@@ -229,7 +230,9 @@ def draw_view(source, moments, fee, view_id, menu, controls, past=None):
                    if answer.ranked else "<section></section>" for answer in answers])
     study = draw_study(load_study()) if source == "all" else ""
     if source == "recorded":
-        study = draw_paper(load_recording()["paper"])
+        past_weeks = load_history()
+        study = draw_paper(load_recording()["paper"]) + (
+            draw_history(past_weeks, add_up(past_weeks)) if past_weeks else "")
     shapes_used = shapes.draw()
     return (f"{shapes_used}{menu}{draw_feed(moments, feed_title(source, quotes))}{draw_side(moments, answers, view_id)}<main>"
             f'<div class="charts" id="charts{view_id}">{charts}</div>'

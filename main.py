@@ -8,6 +8,7 @@ python main.py watch [--fee 0.0002] [--minutes 5] [--budget 1000] [--least 0.01]
 python main.py delay
 python main.py sample [--minutes 5] [--folder evidence]
 python main.py evidence [--folder evidence]
+python main.py history [--days 30]
 python main.py log [--days 7] [--every 60] [--fee 0.001] [--file logs/prices.csv]
 python main.py study [--file logs/prices.csv]"""
 
@@ -19,6 +20,7 @@ import sys
 from arbitrage.api import DEFAULT_FEE, make_server, password_from_environment, scan
 from arbitrage.depth import best_amount, fetch_trades
 from arbitrage import engine, evidence
+from arbitrage.history import add_up, history
 from arbitrage.logger import log_prices
 from arbitrage.page import saved_page
 from arbitrage.paper import BUDGET, LEAST, fetch_rules
@@ -67,6 +69,8 @@ def main():
         command.add_argument("--folder", default="evidence")
         if name == "sample":
             command.add_argument("--minutes", type=float, default=5)
+    history_command = commands.add_parser("history", help="look for loops in weeks of real trades (needs build)")
+    history_command.add_argument("--days", type=int, default=30)
     log_command = commands.add_parser("log", help="record live scans to a CSV file")
     log_command.add_argument("--days", type=float, default=7)
     log_command.add_argument("--every", type=float, default=60, help="seconds between scans")
@@ -102,7 +106,7 @@ def main():
         print("Wrote docs/index.html")
         return
 
-    if options.command in ("watch", "record", "sample") and engine.library is None:
+    if options.command in ("watch", "record", "sample", "history") and engine.library is None:
         sys.exit("Error: this needs the C++ engine. Run: python main.py build")
 
     if options.command == "record":
@@ -113,6 +117,18 @@ def main():
         write_page()
         print("\n".join(watcher.summary([])))
         print("Wrote data/recording.json and docs/index.html")
+        return
+
+    if options.command == "history":
+        try:
+            rows = add_up(history(options.days))
+        except RatesUnavailable as error:
+            sys.exit(f"Error: {error}")
+        for row in rows:
+            print(f"fee {row['fee'] * 100:g}%: a loop paid in {row['open']:,.0f} seconds ({row['share']:.4f}%). "
+                  + (f"Tried a second later {row['tried']:,} times: {row['won']:.1f}% won, "
+                     f"{row['average']:+.4f}% on average" if row["tried"] else "Never could be tried a second later"))
+        write_page()
         return
 
     if options.command == "delay":

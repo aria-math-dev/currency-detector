@@ -2,6 +2,7 @@
 #include <memory>
 
 #include "engine.h"
+#include "history.h"
 #include "search.h"
 
 #ifdef _WIN32
@@ -98,4 +99,23 @@ EXPORT int market_tick(void* handle, int trade, double rate, double* weight, int
     const Loop& loop = market->engine->loops()[result.loop];
     std::copy(loop.trades, loop.trades + loop.length, trades);
     return loop.length;
+}
+
+// One day of real trades, see history.h. Writes 4 numbers per fee level: open, tried, won and sum.
+EXPORT long long history_day(int nodeCount, int tradeCount, const int* source, const int* target, int seconds,
+                             const double* gain, int levels, const double* fees, double* results, double* highest,
+                             int* loopCount) {
+    std::vector<Triangle> loops = listTriangles(nodeCount, std::vector<int>(source, source + tradeCount),
+                                                std::vector<int>(target, target + tradeCount));
+    std::vector<LevelResult> found(levels);
+    *highest = -INFINITY;
+    *loopCount = (int)loops.size();
+    long long checked = lookThroughDay(seconds, gain, loops, levels, fees, found.data(), highest);
+    for (int i = 0; i < levels; i++) {
+        results[i * 4] = (double)found[i].open;
+        results[i * 4 + 1] = (double)found[i].tried;
+        results[i * 4 + 2] = (double)found[i].won;
+        results[i * 4 + 3] = found[i].sum;
+    }
+    return checked;
 }
