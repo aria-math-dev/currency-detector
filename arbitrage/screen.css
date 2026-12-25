@@ -53,7 +53,7 @@ dt{color:#b9bdc7}dt::after{content:":"}dd{margin:0;font-weight:700}
 .key{display:flex;flex-wrap:wrap;gap:4px 24px;padding:9px 12px 0;font-size:15px;color:#c3c7d0}.key i{display:inline-block;width:26px;border-top:4px solid;vertical-align:4px;margin-right:8px}.key .dashed{border-top-style:dashed}.key b{font-weight:500}
 .graph{background:linear-gradient(#262b35 1px,transparent 1px) 0 0/100% 98px,linear-gradient(90deg,#262b35 1px,transparent 1px) 60px 0/166px 100%}
 .graph svg{display:block;width:100%;max-width:980px;margin:auto}.graph text{text-anchor:middle;fill:var(--ink)}
-.graph .thin{fill:#c0c4cd;font-size:14.5px;paint-order:stroke;stroke:var(--panel);stroke-width:4px}.graph .rate{font-size:16.5px}.graph .name{font-size:19px}
+.graph .thin{fill:#c0c4cd;font-size:14.5px;paint-order:stroke;stroke:var(--panel);stroke-width:4px}.graph .rate{font-size:16.5px}.graph .name{font-size:19px}.graph .sum{font-size:30px;font-weight:700}.graph .fees{font-size:15px;fill:#c3c7d0}
 .crowded .rate{font-size:14px}.crowded .rate.box{font-size:12.5px}.crowded .name{font-size:14.5px}.crowded .thin{font-size:13px}
 .live:hover .drop,.live:focus-within .drop{display:grid}.live .drop{display:none}.live{position:relative}.live a.head{display:flex;align-items:center;gap:12px;height:50px;padding:0 16px;color:var(--soft)}
 .glow{filter:drop-shadow(0 0 6px color-mix(in srgb,var(--tone) 75%,transparent))}

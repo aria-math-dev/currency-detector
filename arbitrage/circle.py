@@ -4,7 +4,7 @@ import math
 from html import escape
 
 from arbitrage.detector import reprice
-from arbitrage.formats import colour, day_change, price
+from arbitrage.formats import colour, day_change, fee_words, percent, price
 
 CROWDED = 10    # with more currencies than this, smaller circles and not every pair gets a label
 LABELS = 6      # how many pairs outside the loop get one then
@@ -225,26 +225,49 @@ def draw_neighbours(art, source, target, label, back):
     art.taken += [on_circle(middle + shift * half, radius) for shift in (-1, 0, 1)]
 
 
-def draw_real_loop(art, answer, trades):
-    """A second loop, dashed: the best one with real fees. Returns points that labels should keep off."""
-    tone = colour(answer.real["profit_percent"])
+def draw_real_loops(art, answer, trades):
+    """The steady loops with real fees, dashed. Returns points that labels should keep off."""
     rates = best_rates(answer.real_edges)
-    lines, through = "", []
-    seats = art.seats
-    path = answer.real["path"]
-    for source, target in zip(path, path[1:]):
-        points = seats.across(source, target, 0.6)   # pulled in more than the first loop, so both can be seen
-        through += points[8:-8:6]
-        if (source, target) not in trades:
-            art.waiting.append((points, f"{escape(source)} {price(rates[(source, target)])}", -7))
-        lines += art.line(points, f'stroke-width="4" stroke-dasharray="3 2" '
-                                  f'marker-end="url(#head-{tone}{art.shapes.view_id})"')
-    for name in sorted(set(path) - {name for trade in trades for name in trade}):
-        x, y = seats.places[name]
-        lines += f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{seats.node:.1f}" fill="#171b23" stroke-width="3"/>'
-    art.second = (f'<g class="glow real" fill="none" stroke="var(--{tone})" style="--tone:var(--{tone})">'
-                  f"{lines}</g>")
+    seats, through, drawn = art.seats, [], set()
+    ringed = {name for trade in trades for name in trade}
+    for place, loop in enumerate(answer.steady):
+        tone, path, lines = colour(loop["profit_percent"]), loop["path"], ""
+        for source, target in zip(path, path[1:]):
+            if (source, target) in drawn:
+                continue
+            drawn.add((source, target))
+            points = seats.across(source, target, 0.6)   # pulled in more than the first loop, so both can be seen
+            through += points[8:-8:6]
+            if place == 0 and (source, target) not in trades:
+                art.waiting.append((points, f"{escape(source)} {price(rates[(source, target)])}", -7))
+            width = 2.6 if place else 4.5
+            lines += art.line(points, f'stroke-width="{width}" stroke-dasharray="3 2" '
+                                      f'marker-end="url(#head-{tone}{art.shapes.view_id})"')
+            art.pulses += art.line(points, f'class="pulse" stroke-width="{width}"')
+        for name in path[:-1]:
+            if name not in ringed:
+                ringed.add(name)
+                x, y = seats.places[name]
+                lines += f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{seats.node:.1f}" fill="#171b23" stroke-width="4"/>'
+        art.second += (f'<g class="glow real" fill="none" stroke="var(--{tone})" style="--tone:var(--{tone})">'
+                       f"{lines}</g>")
     return through
+
+
+def draw_result(answer):
+    """Profit and loss in the middle of the map."""
+    rows = [(fee_words(answer.fee), answer.ranked[0]["profit_percent"])]
+    if answer.steady:
+        rows.append(("real fees", answer.steady[0]["profit_percent"]))
+    x, y = CENTRE
+    top = y - 34 * len(rows)
+    text = (f'<rect x="{x - 105}" y="{top}" width="210" height="{68 * len(rows)}" rx="6" fill="#171b23" '
+            f'fill-opacity=".94" stroke="#3a404d"/>')
+    for row, (fees, gain) in enumerate(rows):
+        text += (f'<text class="sum" x="{x}" y="{top + 68 * row + 34}" style="fill:var(--{colour(gain)})">'
+                 f'{percent(gain, 3)}</text><text class="fees" x="{x}" y="{top + 68 * row + 55}">'
+                 f'{"Profit" if gain > 0 else "Loss"}, {fees}</text>')
+    return text
 
 
 def draw_across(art, source, target, label):
@@ -331,10 +354,13 @@ def draw_moment(shapes, seats, quotes, answer, labelled):
         else:
             through += draw_across(art, source, target, label)[8:-8:6]
 
-    second = ()
-    if answer.real and trades:
-        second = tuple(answer.real["path"])
-        through += draw_real_loop(art, answer, trades)
+    second, result = (), ""
+    if trades:
+        if seats.crowded:   # room for the result in the middle, so no label may go there
+            art.taken += [(CENTRE[0] + x, CENTRE[1] + y) for x in (-90, -45, 0, 45, 90) for y in (-50, 0, 50)]
+            result = draw_result(answer)
+        second = tuple(tuple(loop["path"]) for loop in answer.steady)
+        through += draw_real_loops(art, answer, trades)
 
     # The loop's own labels choose first. The rest then keep away from its lines too.
     layout = (tuple(seats.names), tuple(trades), second)
@@ -360,7 +386,7 @@ def draw_moment(shapes, seats, quotes, answer, labelled):
         names += f'<text class="name" x="{x:.1f}" y="{y + 7:.1f}">{escape(name)}</text>'
     return (f'<g fill="none" stroke-width="1.5">{art.grey}</g>{nodes}'
             f'<g class="glow" fill="none" stroke="var(--{art.tone})" style="--tone:var(--{art.tone})">'
-            f"{art.strong}{art.thin}{rings}</g>{art.second}{art.pulses}{art.words}{names}")
+            f"{art.strong}{art.thin}{rings}</g>{art.second}{art.pulses}{art.words}{result}{names}")
 
 
 def draw_graph(shapes, moments, answers):

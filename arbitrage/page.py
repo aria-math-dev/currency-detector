@@ -10,12 +10,12 @@ record.py), and CSS shows each tick in turn. See turns().
 """
 
 import os
-from collections import deque
+from collections import Counter, deque
 from datetime import datetime, timezone
 from html import escape
 
 from arbitrage.circle import Shapes, draw_graph
-from arbitrage.detector import find_negative_cycle, reprice
+from arbitrage.detector import describe_loop, find_negative_cycle, reprice
 from arbitrage.engine import break_even_fee, loops_through, rank_loops
 from arbitrage.formats import MOMENTS, STEPS, fee_name, middle_price, turns
 from arbitrage.graph import build_edges
@@ -23,6 +23,7 @@ from arbitrage.panels import (draw_fee_chart, draw_feed, draw_key, draw_loops, d
                               draw_proof, draw_side, draw_study, draw_tracks, status_numbers)
 from arbitrage.rates import get_quotes
 from arbitrage.record import load_recording, unpack
+from arbitrage.search import best_edges
 from arbitrage.study import load_study
 
 # source: (menu text, title of the rate feed)
@@ -39,6 +40,7 @@ FEES = (0, 0.0001, 0.001)
 REAL_FEES = {"all": 0.001, "forex": 0, "india": 0.001}
 
 TICK = 1.2                # seconds each recorded tick is shown
+STEADY = 3                # loops with real fees on the map
 
 with open(os.path.join(os.path.dirname(__file__), "screen.css"), encoding="utf-8") as file:
     STYLE = "\n" + file.read()
@@ -88,6 +90,7 @@ class Answer:
     """What the detector says about one tick."""
 
     def __init__(self, quotes, fee, real_fee=0.001):
+        self.fee = fee
         self.edges = build_edges(quotes, fee)
         alike = same_fee(quotes)
         self.limit = break_even_fee(build_edges(alike))
@@ -105,12 +108,28 @@ class Answer:
         real_edges = build_edges(quotes, real_fee)
         for loop in self.ranked + self.rupee:
             loop["real_percent"] = reprice(loop["path"], real_edges)
-        # The best that is left if real fees are counted from the start. Often another, shorter loop.
-        self.real = next(iter(rank_loops(real_edges, 1)[0]), None)
+        # The best that is left if real fees are counted from the start. Often other, shorter loops.
+        self.with_fees = rank_loops(real_edges)[0]
         self.real_edges = real_edges
-        best = self.ranked[0] if self.ranked else None
-        if best and self.real["path"] == best["path"] and self.real["profit_percent"] == best["profit_percent"]:
-            self.real = None   # the same loop with the same result, as in forex: one is enough
+        self.steady = []
+
+    def follow(self, paths):
+        """The result of these loops with real fees, whether they are the best right now or not."""
+        best = best_edges(self.real_edges)
+        for path in paths:
+            trades = list(zip(path, path[1:]))
+            if all(trade in best for trade in trades):
+                self.steady.append(describe_loop([best[trade] for trade in trades]))
+
+
+def choose_steady(answers):
+    """Three loops that are often the best with real fees. The map shows them all the time."""
+    seen = Counter(tuple(loop["path"]) for answer in answers for loop in answer.with_fees)
+    chosen = []
+    for path, _ in seen.most_common():
+        if len(chosen) < STEADY and all(set(path) != set(other) for other in chosen):
+            chosen.append(path)
+    return chosen
 
 
 def clock(seconds):
@@ -137,6 +156,7 @@ class Past:
 
     def __init__(self):
         self.seats = None             # who sits where, so the circle keeps its order
+        self.steady = []              # the loops with real fees that stay on the map
         self.pair = None              # the pair in the price chart
         self.track = deque(maxlen=STEPS)   # (best gain, after real fees, price of the pair) per tick
         self.prices = deque(maxlen=STEPS + MOMENTS)   # {pair: middle price} per tick
@@ -174,6 +194,9 @@ def draw_view(source, moments, fee, view_id, menu, controls, past=None):
     quotes = moments[0]
     past = past or Past()
     answers = [Answer(tick, fee, real_fee_of(source)) for tick in moments]
+    past.steady = past.steady or choose_steady(answers)
+    for answer in answers:
+        answer.follow(past.steady)
     shapes = Shapes(view_id)
     shapes.seats = past.seats
     graph = draw_graph(shapes, moments, answers)

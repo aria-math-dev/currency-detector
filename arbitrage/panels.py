@@ -260,12 +260,11 @@ def status_numbers(answer, quotes, fee):
 
 
 def draw_key(answer, quotes, fee):
-    """What the two loops on the map are: the best at the chosen fee, and the best with real fees."""
+    """What the loops on the map are: the best at the chosen fee, and the steady ones with real fees."""
     if not answer.ranked:
         return ""
     parts = [("", f"Best loop, {fee_words(fee)}", answer.ranked[0])]
-    if answer.real:
-        parts.append((" dashed", "Best loop, real fees", answer.real))
+    parts += [(" dashed", escape(" > ".join(loop["path"])) + ", real fees", loop) for loop in answer.steady]
     key = ""
     for kind, name, loop in parts:
         gain = loop["profit_percent"]

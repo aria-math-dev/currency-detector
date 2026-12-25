@@ -90,11 +90,27 @@ class PageTests(unittest.TestCase):
     def test_the_map_shows_profit_and_loss_together(self):
         screen = view(load_file("snapshot"), 0)
         self.assertRegex(screen, r'Best loop, no fee: <b class="up">profit \+')
-        self.assertRegex(screen, r'Best loop, real fees: <b class="down">loss \u2212')
+        self.assertRegex(screen, r' &gt; [A-Z]+, real fees: <b class="down">loss \u2212')
         second = screen.split('class="glow real"')[1].split("</g>")[0]
         self.assertIn('stroke="var(--down)"', second)
         self.assertGreaterEqual(second.count("stroke-dasharray"), 3)
-        self.assertNotIn('class="glow real"', view(load_file("snapshot"), 0.001))   # the same loop twice
+        self.assertEqual(screen.count('class="glow real"'), 3)
+        self.assertRegex(screen, r'class="sum"[^>]*--up\)">\+\d')
+        self.assertRegex(screen, r'class="sum"[^>]*--down\)">\u2212\d')
+
+    def test_losing_loops_stay_on_the_map(self):
+        quotes, past = load_file("snapshot"), Past()
+        first = live_update("all", 0, quotes, 0, past)
+        kept = list(past.steady)
+        self.assertEqual(len({frozenset(path) for path in kept}), 3)
+        for quote in quotes[::2]:   # now other loops are the best ones
+            quote["bid"], quote["ask"] = quote["bid"] * 1.02, quote["ask"] * 1.02
+        second = live_update("all", 1, quotes, 0, past)
+        self.assertEqual(past.steady, kept)
+        for path in kept:
+            name = " &gt; ".join(path) + ", real fees"
+            self.assertIn(name, first)
+            self.assertIn(name, second)
 
     def test_fee_chart_pays_up_to_the_break_even_fee(self):
         answer = Answer(load_file("snapshot"), 0.001)
