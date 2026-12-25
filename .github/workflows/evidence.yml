@@ -1,6 +1,6 @@
 name: Collect evidence
 
-# Watches live prices for five minutes every hour and adds the result to the
+# Watches live prices for ten minutes every hour and adds the result to the
 # branch "evidence". It stops by itself on LAST_DAY. To stop it earlier:
 # Actions > Collect evidence > ... > Disable workflow.
 on:
@@ -22,7 +22,7 @@ concurrency: evidence
 jobs:
   sample:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Is the week over?
         id: week
@@ -42,11 +42,11 @@ jobs:
             git checkout --orphan evidence
             git rm -rfq .
           fi
-      - name: Watch five minutes and add the result
+      - name: Watch ten minutes and add the result
         if: steps.week.outputs.go
         run: |
           python3 main.py build
-          python3 main.py sample --minutes 5 --folder evidence
+          python3 main.py sample --minutes 10 --folder evidence
           python3 main.py evidence --folder evidence
           cd evidence
           git add runs.csv gaps.csv README.md

@@ -7,8 +7,8 @@ from unittest.mock import patch
 
 from arbitrage.graph import build_edges
 from arbitrage.engine import find_arbitrage
-from arbitrage.paper import (NO_RULES, PaperTrader, Trip, fetch_rules, most_in, parse_rules,
-                             round_down, start_at_home)
+from arbitrage.paper import (NO_RULES, Account, PaperTrader, Trip, TripAtOnce, fetch_rules, most_in,
+                             parse_rules, round_down, start_at_home)
 from arbitrage.rates import load_file
 from arbitrage.risk import Guard
 
@@ -27,9 +27,13 @@ def rule(**changes):
     return {**NO_RULES, **changes}
 
 
-def trip(delay, prices, start=100, rules=None, fee=0, later=()):
+def one(delay):
+    return Account(delay, False)
+
+
+def trip(delay, prices, start=100, rules=None, fee=0, later=(), at_once=False):
     """Go around PATH. later is a list of (second, prices) that replace the first ones."""
-    journey = Trip(delay, PATH, start, 0, prices)
+    journey = TripAtOnce(delay, PATH, start, 0, prices, fee) if at_once else Trip(delay, PATH, start, 0, prices)
     now = prices
     for second, prices in [*later, (99, None)]:
         journey.run(second - 1e-6, now, rules or {}, fee)
@@ -107,6 +111,57 @@ class PaperTests(unittest.TestCase):
         self.assertEqual(journey.outcome, "broken")
         self.assertAlmostEqual(journey.cash, 21)   # 2 X become 2 BTC, and 3 BTC become 21 USDT
 
+    def test_at_once_earns_the_same_when_nothing_moves(self):
+        for fee in (0, 0.001):
+            ours, theirs = (trip(0.05, market(), fee=fee, at_once=way) for way in (True, False))
+            self.assertEqual(ours.outcome, "finished")
+            self.assertAlmostEqual(ours.profit(), theirs.profit())
+
+    def test_at_once_needs_only_one_delay(self):
+        # The price drops after 120 ms. One by one the last order is too late, at once it is not.
+        drop = [(0.12, market(btc_bid=99.0))]
+        self.assertEqual(trip(0.05, market(), later=drop).outcome, "broken")
+        journey = trip(0.05, market(), later=drop, at_once=True)
+        self.assertEqual(journey.outcome, "finished")
+        self.assertAlmostEqual(journey.profit(), 1)
+
+    def test_at_once_last_order_fails(self):
+        # We hold 1 BTC too much and sell it at 99, one delay later.
+        journey = trip(0.05, market(), later=[(0.04, market(btc_bid=99.0))], at_once=True)
+        self.assertEqual(journey.outcome, "broken")
+        self.assertAlmostEqual(journey.profit(), -1)
+
+    def test_at_once_first_order_fails(self):
+        # We gave away 10 ETH that we did not get back, so we buy them at 10.05. We still got 101 for the BTC.
+        gone = market()
+        gone[("ETH", "USDT")] = dict(gone[("ETH", "USDT")], ask=10.05)
+        journey = trip(0.05, market(), later=[(0.04, gone)], at_once=True)
+        self.assertEqual(journey.outcome, "broken")
+        self.assertAlmostEqual(journey.profit(), 101 - 100.5)
+        self.assertAlmostEqual(trip(0.05, market(), fee=0.001, later=[(0.04, gone)], at_once=True).profit(),
+                               101 * 0.999 ** 3 - 100.5 * 0.999 / 0.999)
+
+    def test_at_once_middle_order_fails(self):
+        # 10 ETH too much (sold at 9.9), 1 BTC too little (bought at 102).
+        gone = market()
+        gone[("ETH", "BTC")] = dict(gone[("ETH", "BTC")], bid=0.09)
+        journey = trip(0.05, market(), later=[(0.04, gone)], at_once=True)
+        self.assertAlmostEqual(journey.profit(), -100 + 101 + 99 - 102)
+
+    def test_at_once_everything_gone_costs_nothing(self):
+        gone = market(btc_bid=99.0)
+        gone[("ETH", "USDT")] = dict(gone[("ETH", "USDT")], ask=11)
+        gone[("ETH", "BTC")] = dict(gone[("ETH", "BTC")], bid=0.09)
+        journey = trip(0.05, market(), later=[(0.04, gone)], at_once=True)
+        self.assertEqual((journey.outcome, journey.profit()), ("missed", 0))
+
+    def test_buying_back_through_another_currency(self):
+        size = {"bid_size": 9, "ask_size": 9}
+        prices = {("X", "BTC"): {"bid": 2, "ask": 2, **size}, ("BTC", "USDT"): {"bid": 50, "ask": 50, **size}}
+        journey = TripAtOnce(0, PATH, 100, 0, market(), 0)
+        self.assertAlmostEqual(journey.cost_of("X", 3, prices, 0), 300)
+        self.assertAlmostEqual(journey.cost_of("X", 3, prices, 0.1), 300 / 0.9 / 0.9)
+
     def test_rounding_leaves_crumbs(self):
         # 105 USDT buys 10.5 ETH, rounded down to 10. The other 5 USDT were never spent.
         journey = trip(0, market(), start=105, rules={("ETH", "USDT"): rule(step=1)})
@@ -154,7 +209,7 @@ class PaperTests(unittest.TestCase):
         self.assertEqual(len(trader.opened), 2)
         trader.settle(9, market())
         self.assertIn("2, promising $10.00 in total", trader.summary()[0])
-        self.assertIn("50 ms per order: 2 finished, 0 broken off halfway, 0 missed, 0 refused as too small, "
+        self.assertIn("one order after the other, 50 ms: 2 finished, 0 broken off halfway, 0 missed, 0 refused as too small, "
                       "result +10.0000 dollars", trader.summary()[3])
 
     def test_most_dollars_beats_most_percent(self):
@@ -164,7 +219,7 @@ class PaperTests(unittest.TestCase):
             prices[(name, "BTC")] = {"bid": 0.1, "ask": 0.11, "bid_size": 500, "ask_size": 500}
         trader = PaperTrader(0)
         trader.look(0, [(-math.log(1.05), PATH), (-math.log(1.01), ["USDT", "LTC", "BTC", "USDT"])], prices)
-        self.assertEqual(trader.done[0][0].path[1], "LTC")
+        self.assertEqual(trader.done[one(0)][0].path[1], "LTC")
 
     def losing_trader(self, gaps, **limits):
         """Every gap closes before the second order arrives, so every trip loses 1 dollar or so."""
@@ -178,17 +233,17 @@ class PaperTests(unittest.TestCase):
 
     def test_loss_limit(self):
         free = self.losing_trader(6)
-        self.assertEqual([len(free.done[delay]) for delay in (0.05, 0.03)], [6, 6])
-        lost = -free.guards[0.05].total / 6
+        self.assertEqual([len(free.done[one(delay)]) for delay in (0.05, 0.03)], [6, 6])
+        lost = -free.guards[one(0.05)].total / 6
         careful = self.losing_trader(6, max_loss=2.5 * lost)
-        self.assertEqual(len(careful.done[0.05]), 3)
-        self.assertIn("the limit is", careful.guards[0.05].halted)
-        self.assertEqual(careful.guards[0.05].refused, 3)
-        self.assertEqual(len(careful.done[0]), 6)   # the account without delay earns, so it goes on
+        self.assertEqual(len(careful.done[one(0.05)]), 3)
+        self.assertIn("the limit is", careful.guards[one(0.05)].halted)
+        self.assertEqual(careful.guards[one(0.05)].refused, 3)
+        self.assertEqual(len(careful.done[one(0)]), 6)   # the account without delay earns, so it goes on
         self.assertIn("3 later gaps were left alone", " ".join(careful.summary()))
 
     def test_losses_in_a_row(self):
-        self.assertEqual(len(self.losing_trader(6, max_in_a_row=2).done[0.05]), 2)
+        self.assertEqual(len(self.losing_trader(6, max_in_a_row=2).done[one(0.05)]), 2)
 
     def test_trips_at_the_same_time_and_the_stop_file(self):
         guard = Guard(max_open=1, stop_file=None)
@@ -205,15 +260,16 @@ class PaperTests(unittest.TestCase):
 
     def test_the_measured_delay_gets_its_own_account(self):
         rows = self.losing_trader(1).results()
-        self.assertEqual([(row["delay"], row["here"]) for row in rows],
-                         [(0, False), (0.01, False), (0.05, False), (0.2, False), (0.03, True)])
+        expected = [(0, False), (0.01, False), (0.05, False), (0.2, False), (0.03, True)]
+        self.assertEqual([(row["delay"], row["here"]) for row in rows], expected * 2)
+        self.assertEqual([row["at_once"] for row in rows], [False] * 5 + [True] * 5)
 
     def test_lost_connection(self):
         trader = PaperTrader(0)
         trader.look(0, [(-math.log(1.01), PATH)], market())
         trader.forget()
         trader.settle(99, market())
-        self.assertEqual([len(trips) for trips in trader.done.values()], [1, 0, 0, 0])
+        self.assertEqual([len(trips) for trips in trader.done.values()], [1, 0, 0, 0] * 2)
 
     def test_reading_the_rules(self):
         answer = {"symbols": [{"baseAsset": "ETH", "quoteAsset": "USDT", "filters": [

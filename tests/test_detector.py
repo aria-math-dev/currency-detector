@@ -8,8 +8,8 @@ from unittest.mock import patch
 from arbitrage.detector import reprice
 from arbitrage.engine import break_even_fee, find_arbitrage
 from arbitrage.graph import build_edges
-from arbitrage.rates import (RUPEE_FEE, fetch_rupee, load_file, parse_binance, parse_forex, parse_india,
-                             rupee_cache)
+from arbitrage.rates import (COIN_FEE, RUPEE_FEE, book_cache, fetch_india, fetch_rupee, india_pairs, load_file,
+                             parse_binance, parse_forex, parse_india)
 
 
 def q(base, quote, bid, ask):
@@ -185,9 +185,8 @@ class InputTests(unittest.TestCase):
         self.assertEqual((yen["bid"], yen["ask"]), (161.758, 162.002))
 
     def test_parse_india(self):
-        tickers = [{"market": "BTCINR", "bid": "4855533.8", "ask": "4870788"}, {"market": "BTCUSDT", "bid": "0", "ask": 5},
-                   {"market": "ACEINR", "bid": "6", "ask": "7"}, {"market": "ETHINR", "bid": None, "ask": None}]
-        self.assertEqual(parse_india(tickers), [{**q("BTC", "INR", 4855533.8, 4870788), "least_fee": RUPEE_FEE}])
+        tickers = [{"market": name} for name in ("BTCINR", "ACEINR", "BTCUSDT")] + [{"last_price": 1}]
+        self.assertEqual(parse_india(tickers), [("BTC", "INR"), ("BTC", "USDT")])
 
     def test_rupee_order_books(self):
         # The start of a real BTC/INR order book of CoinDCX, 25 December 2026.
@@ -199,13 +198,33 @@ class InputTests(unittest.TestCase):
                 raise OSError("no such pair")
             return io.BytesIO(json.dumps(book).encode())
 
-        self.addCleanup(rupee_cache.update, time=0, quotes=[])
+        self.addCleanup(book_cache.clear)
         with patch("arbitrage.rates.urllib.request.urlopen", side_effect=answer) as web:
             quotes = fetch_rupee()
             self.assertEqual(fetch_rupee(), quotes)
         self.assertEqual(web.call_count, 12)   # once per pair, then from memory
         self.assertEqual(quotes, [{**q("BTC", "INR", 4813259.9, 4840557.5), "bid_size": 0.00552,
                                    "ask_size": 0.058931, "least_fee": RUPEE_FEE}])
+
+    def test_the_whole_indian_market(self):
+        asked = []
+
+        def answer(request, timeout):
+            asked.append(request.full_url)
+            if "ticker" in request.full_url:
+                body = [{"market": "BTCINR"}, {"market": "BTCUSDT"}, {"market": "ETHBTC"}]
+            else:
+                body = {"bids": {"9": "2"}, "asks": {"10": "1"} if "ETH" not in request.full_url else {"8": "1"}}
+            return io.BytesIO(json.dumps(body).encode())
+
+        self.addCleanup(book_cache.clear)
+        self.addCleanup(india_pairs.clear)
+        with patch("arbitrage.rates.urllib.request.urlopen", side_effect=answer):
+            quotes = fetch_india()
+        self.assertEqual([(quote["quote"], quote["least_fee"]) for quote in quotes],
+                         [("INR", RUPEE_FEE), ("USDT", COIN_FEE)])   # ETH/BTC made no sense, so it is left out
+        self.assertTrue(any("pair=I-BTC_INR" in url for url in asked))
+        self.assertTrue(any("pair=B-BTC_USDT" in url for url in asked))
 
     def test_parse_binance(self):
         tickers = [

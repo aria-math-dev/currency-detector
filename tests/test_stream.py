@@ -132,6 +132,8 @@ class StreamTests(unittest.TestCase):
             self.assertTrue(wait_for(lambda: (stream.quotes() or fresh())[1]["bid"] == 3))
             # The first connection's price is gone: the list was fetched again.
             self.assertEqual(stream.quotes()[0]["bid"], 1.00)
+            state = stream.state()
+            self.assertEqual((state["connected"], state["connections"]), (True, 2))
 
 
 @unittest.skipIf(shutil.which("g++") is None, "g++ is not installed")

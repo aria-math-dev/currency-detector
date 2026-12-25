@@ -29,16 +29,17 @@ class EvidenceTests(unittest.TestCase):
         trader.forget()   # only the trip without delay had ended
         first, second = gap_rows(trader)
         self.assertEqual(first["path"], "USDT>ETH>BTC>USDT")
-        self.assertAlmostEqual(first["at_here"], 5)
-        self.assertEqual(set(second) & set(GAP_COLUMNS[3:]), {"at_0_ms"})
+        self.assertAlmostEqual(first["by_one_here"], 5)
+        self.assertAlmostEqual(first["at_once_here"], 5)
+        self.assertEqual(set(second) & set(GAP_COLUMNS[3:]), {"by_one_0", "at_once_0"})
 
     def test_total_and_choice(self):
         gaps = text_rows([gap(0.01, 3, -1), gap(0.01, 6, -2), gap(0.3, 6, 4), gap(0.3, 3, -1)])
-        gaps[3]["at_10_ms"] = ""   # the connection broke, so nobody knows
-        self.assertEqual(total(gaps, "at_10_ms"), (1, 3))
-        self.assertEqual(total(gaps, "at_10_ms", 0.1), (4, 1))
-        self.assertEqual(total(gaps, "at_10_ms", 0, 3), (-1, 1))
-        self.assertEqual(best_choice(gaps, "at_10_ms")[1], 99)
+        gaps[3]["by_one_10"] = ""   # the connection broke, so nobody knows
+        self.assertEqual(total(gaps, "by_one_10"), (1, 3))
+        self.assertEqual(total(gaps, "by_one_10", 0.1), (4, 1))
+        self.assertEqual(total(gaps, "by_one_10", 0, 3), (-1, 1))
+        self.assertEqual(best_choice(gaps, "by_one_10")[1], 99)
 
     def test_conclusion(self):
         random.seed(2)
@@ -60,6 +61,13 @@ class EvidenceTests(unittest.TestCase):
         self.assertIn("| +7.00 (7 gaps) | \u221240.00 (40 gaps) |", text)
         self.assertIn("rupee and Binance together: 0.2% (median 0.2%, 2 samples)", text)
         self.assertIn("2 of 3 |", text)
+
+    def test_no_rule_earns_anything(self):
+        with tempfile.TemporaryDirectory() as folder:
+            add_rows(os.path.join(folder, "runs.csv"), RUN_COLUMNS, [dict(zip(RUN_COLUMNS, (
+                "2026-12-25T10:00:00+00:00", 300, 1000, 20.5, 50, 91.2, 0.1, 0)))])
+            add_rows(os.path.join(folder, "gaps.csv"), GAP_COLUMNS, [gap(0.02, 3, -0.1)] * 50)
+            self.assertIn("| one order after the other | 10 ms | none of the 15 rules earned anything | | |", conclude(folder))
 
     def test_no_prices_from_a_market(self):
         def down():

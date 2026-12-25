@@ -22,7 +22,9 @@ from arbitrage.watch import watch
 FEE = 0.0001
 RUN_COLUMNS = ["time_utc", "seconds", "prices", "percent_open", "gaps", "delay_here_ms",
                "best_fee_rupee_percent", "best_fee_forex_percent"]
-GAP_COLUMNS = ["time_utc", "path", "promised"] + [f"at_{delay * 1000:g}_ms" for delay in DELAYS] + ["at_here"]
+WAYS = {"by_one": "one order after the other", "at_once": "all orders at once"}
+RESULTS = [f"{way}_{delay}" for way in WAYS for delay in [f"{delay * 1000:g}" for delay in DELAYS] + ["here"]]
+GAP_COLUMNS = ["time_utc", "path", "promised"] + RESULTS
 
 # Rules a trader might choose from: the least dollars a gap must promise, and the most trades in its loop.
 CHOICES = [(least, trades) for least in (0.01, 0.02, 0.05, 0.1, 0.2) for trades in (3, 4, 99)]
@@ -49,8 +51,9 @@ def gap_rows(trader):
     """One row per gap: what it promised, and what it gave at each delay (blank if unknown)."""
     rows = [{"time_utc": datetime.fromtimestamp(when, timezone.utc).isoformat(timespec="milliseconds"),
              "path": ">".join(path), "promised": round(promise, 5)} for when, path, promise in trader.opened]
-    for delay, trips in trader.done.items():
-        name = "at_here" if delay == trader.here else f"at_{delay * 1000:g}_ms"
+    for account, trips in trader.done.items():
+        delay = "here" if account.delay == trader.here else f"{account.delay * 1000:g}"
+        name = f"{'at_once' if account.at_once else 'by_one'}_{delay}"
         for trip in trips:
             rows[trip.gap][name] = round(trip.profit(), 5)
     return rows
@@ -110,14 +113,15 @@ def conclude(folder):
             "## Could you have taken the money?\n",
             f"{len(gaps):,} gaps promised at least one cent each, "
             f"{sum(float(gap['promised']) for gap in gaps):,.2f} dollars together.\n",
-            "| Time per order | Gaps traded | Dollars | Samples that made money |\n|---|---|---|---|"]
+            "| Orders | Delay | Gaps traded | Dollars | Samples that made money |\n|---|---|---|---|---|"]
     delays = sorted(float(run["delay_here_ms"]) for run in runs)
-    for column in GAP_COLUMNS[3:]:
+    here = f"{delays[len(delays) // 2]:.0f} ms, measured from the computer that took the samples"
+    names = {column: (WAYS[column[:column.rindex('_')]], here if column.endswith("here")
+                      else column[column.rindex('_') + 1:] + " ms") for column in RESULTS}
+    for column in RESULTS:
         dollars, count = total(gaps, column)
-        name = f"{column[3:-3]} ms"
-        if column == "at_here":
-            name = f"{delays[len(delays) // 2]:.0f} ms, measured from the computer that took the samples"
-        text.append(f"| {name} | {count:,} | {money(dollars)} | {good_samples(runs, gaps, column)} of {len(runs)} |")
+        text.append(f"| {' | '.join(names[column])} | {count:,} | {money(dollars)} | "
+                    f"{good_samples(runs, gaps, column)} of {len(runs)} |")
 
     text.append("\n## Would better rules help?\n\nThe rules (least promise, most trades in a loop) that did best on "
                 "the first half of the gaps, tried on the second half, which they had not seen:\n")
@@ -125,12 +129,17 @@ def conclude(folder):
         text.append("Not enough gaps yet to say.")
     else:
         half = len(gaps) // 2
-        text.append("| Time per order | Best rules in the first half | First half | Second half |\n|---|---|---|---|")
-        for column in GAP_COLUMNS[4:]:
+        text.append("| Orders | Delay | Best rules in the first half | First half | Second half |\n|---|---|---|---|---|")
+        for column in RESULTS:
+            if column.endswith("_0"):
+                continue   # nobody trades without any delay
+            name = " | ".join(names[column])
             choice = best_choice(gaps[:half], column)
             first, second = total(gaps[:half], column, *choice), total(gaps[half:], column, *choice)
+            if first[0] <= 0:
+                text.append(f"| {name} | none of the {len(CHOICES)} rules earned anything | | |")
+                continue
             longest = "any length" if choice[1] == 99 else f"up to {choice[1]} trades"
-            name = "measured" if column == "at_here" else f"{column[3:-3]} ms"
             text.append(f"| {name} | at least ${choice[0]:g}, {longest} | {money(first[0])} ({first[1]} gaps) | "
                         f"{money(second[0])} ({second[1]} gaps) |")
     for column, name in (("best_fee_rupee_percent", "rupee and Binance together"), ("best_fee_forex_percent", "forex")):

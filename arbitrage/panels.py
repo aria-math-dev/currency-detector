@@ -11,6 +11,8 @@ from arbitrage.study import length_of, lifetime_text
 
 MINUS = "\u2212"
 HERE = ", measured from the recording computer"
+BY_ONE = "One order after the other: each trade spends what the last one brought in"
+AT_ONCE = "All orders at once: needs money waiting in every currency"
 
 ICONS = [("graph", "Graph", "M3 17v-4M7 17v-7M11 17V7M15 17V4M2 8L9 3M17 17H1"),
          ("charts", "Charts", "M2 14L7 9L10 12L17 4M12 4h5v5M1 18h18"),
@@ -274,13 +276,17 @@ def draw_proof(path, edges, cycle):
 def draw_paper(paper):
     """What trading the recorded gaps on paper would have made."""
     rows = ""
+    way = None
     for row in paper["rows"]:
+        if row["at_once"] != way:
+            way = row["at_once"]
+            rows += f'<tr><td class="way" colspan="6">{AT_ONCE if way else BY_ONE}'
         money = f"{row['dollars']:+,.2f}".replace("-", MINUS)
         rows += (f'<tr><td>{row["delay"] * 1000:.0f} ms{HERE if row["here"] else ""}<td>{row["finished"]}<td>{row["broken"]}<td>{row["missed"]}'
                  f'<td>{row["refused"]}<td class="{colour(row["dollars"])}">'
                  f'{money} USDT')
     return (f'<section class="loops" tabindex="0" aria-label="Paper trades"><h2>Could you have taken the money? '
-            f'{paper["seconds"] / 60:.0f} minutes of trading on paper</h2><table><tr><th>Time per order<th>Finished'
+            f'{paper["seconds"] / 60:.0f} minutes of trading on paper</h2><table><tr><th>Delay of an order<th>Finished'
             f"<th>Broken off halfway<th>Price already gone<th>Too small<th>Result{rows}</table>"
             f'<p class="note">{paper["gaps"]} gaps of at least {paper["least"] * 100:g} cent each, '
             f'{paper["promised"]:,.2f} USDT together, at a fee of {number(paper["fee"] * 100, 3)}% and at most '

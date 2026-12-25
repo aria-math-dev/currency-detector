@@ -3,7 +3,7 @@
 all       Binance and the rupee order books of CoinDCX together, with order sizes
 binance   the exchange's best bid and ask, with order sizes
 forex     bank rates from TrueFX (Integral), 7 currencies, no order sizes
-india     CoinDCX, an Indian exchange that trades in rupees, no order sizes
+india     CoinDCX, an Indian exchange that trades in rupees, with order sizes
 snapshot  saved Binance prices, for working offline
 sample    three made-up quotes that are easy to check by hand"""
 
@@ -41,9 +41,10 @@ INDIA_ASSETS = ["INR", "USDT", "USDC", "BTC", "ETH", "BNB", "SOL", "XRP", "ADA",
 # CoinDCX's fee for a small account, with 18% GST on top: 0.5% on rupee pairs, 0.17% on others.
 RUPEE_FEE = 0.005 * 1.18
 COIN_FEE = 0.0017 * 1.18
-RUPEE_URL = "https://public.coindcx.com/market_data/orderbook?depth=5&pair=I-{}_INR"
-RUPEE_CACHE_SECONDS = 3
-rupee_cache = {"time": 0, "quotes": [], "lock": threading.Lock()}
+BOOK_URL = "https://public.coindcx.com/market_data/orderbook?depth=5&pair={}-{}_{}"
+BOOK_CACHE_SECONDS = {"rupee": 3, "india": 6}
+book_cache = {}        # name -> (when, quotes)
+book_lock = threading.Lock()
 
 SOURCES = ["all", "binance", "forex", "india", "snapshot", "sample"]
 
@@ -147,58 +148,62 @@ def fetch_forex():
 
 
 def parse_india(tickers):
+    """The pairs that CoinDCX offers among the currencies we know."""
     pairs = {base + quote: (base, quote) for base in INDIA_ASSETS for quote in INDIA_ASSETS if base != quote}
-    quotes = []
-    for ticker in tickers:
-        if ticker.get("market") in pairs:
-            base, quote = pairs[ticker["market"]]
-            bid, ask = float(ticker.get("bid") or 0), float(ticker.get("ask") or 0)
-            if 0 < bid <= ask:
-                quotes.append({"base": base, "quote": quote, "bid": bid, "ask": ask,
-                               "least_fee": RUPEE_FEE if quote == "INR" else COIN_FEE})
-    return quotes
+    return [pairs[ticker["market"]] for ticker in tickers if ticker.get("market") in pairs]
 
 
-def parse_rupee_book(name, book):
-    """The best level on each side of one rupee order book, or None if a side is empty."""
+def parse_book(base, quote, book):
+    """The best level on each side of one CoinDCX order book, or None if a side is empty."""
     bids = {float(price): float(size) for price, size in book["bids"].items() if float(size) > 0}
     asks = {float(price): float(size) for price, size in book["asks"].items() if float(size) > 0}
     if not bids or not asks or max(bids) > min(asks):
         return None
-    return {"base": name, "quote": "INR", "bid": max(bids), "ask": min(asks), "bid_size": bids[max(bids)],
-            "ask_size": asks[min(asks)], "least_fee": RUPEE_FEE}
+    return {"base": base, "quote": quote, "bid": max(bids), "ask": min(asks), "bid_size": bids[max(bids)],
+            "ask_size": asks[min(asks)], "least_fee": RUPEE_FEE if quote == "INR" else COIN_FEE}
 
 
-def fetch_rupee():
-    """Rupee prices with order sizes. One request per pair, so kept for a few seconds."""
-    def load(name):
+def fetch_books(name, find_pairs):
+    """CoinDCX prices with order sizes. That is one request per pair, so they are kept for some seconds."""
+    def load(pair):
+        base, quote = pair
         try:
-            with ask(RUPEE_URL.format(name)) as response:
-                return parse_rupee_book(name, json.load(response))
+            # I is CoinDCX's own market, B the one it shares with Binance.
+            with ask(BOOK_URL.format("I" if quote == "INR" else "B", base, quote)) as response:
+                return parse_book(base, quote, json.load(response))
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return None   # the other pairs may still answer
 
-    with rupee_cache["lock"]:
-        if time.monotonic() - rupee_cache["time"] > RUPEE_CACHE_SECONDS or not rupee_cache["quotes"]:
-            names = [name for name in INDIA_ASSETS if name != "INR"]
+    with book_lock:
+        when, quotes = book_cache.get(name, (None, []))
+        if when is None or time.monotonic() - when > BOOK_CACHE_SECONDS[name]:
             with ThreadPoolExecutor(max_workers=6) as pool:
-                quotes = [quote for quote in pool.map(load, names) if quote]
+                quotes = [quote for quote in pool.map(load, find_pairs()) if quote]
             if not quotes:
-                raise RatesUnavailable("CoinDCX sent no rupee order books")
-            rupee_cache.update(time=time.monotonic(), quotes=quotes)
-        return [dict(quote) for quote in rupee_cache["quotes"]]
+                raise RatesUnavailable("CoinDCX sent no order books")
+            book_cache[name] = (time.monotonic(), quotes)
+        return [dict(quote) for quote in quotes]
+
+
+def fetch_rupee():
+    return fetch_books("rupee", lambda: [(name, "INR") for name in INDIA_ASSETS if name != "INR"])
+
+
+def find_india_pairs():
+    if not india_pairs:
+        try:
+            with ask(INDIA_URL) as response:
+                india_pairs.extend(parse_india(json.load(response)))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            raise RatesUnavailable(f"Could not get the CoinDCX pairs: {error}") from error
+    return india_pairs
+
+
+india_pairs = []   # asked once
 
 
 def fetch_india():
-    # Without a browser-like name the exchange may refuse the request.
-    try:
-        with ask(INDIA_URL) as response:
-            quotes = parse_india(json.load(response))
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        raise RatesUnavailable(f"Could not get CoinDCX rates: {error}") from error
-    if not quotes:
-        raise RatesUnavailable("CoinDCX sent no rates")
-    return quotes
+    return fetch_books("india", find_india_pairs)
 
 
 def add_day_prices(quotes):

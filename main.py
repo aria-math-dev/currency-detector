@@ -1,6 +1,6 @@
 """python main.py scan [--source all|binance|forex|india] [--fee 0.001] [--depth]
 python main.py build
-python main.py serve [--host 127.0.0.1] [--port 8000]
+python main.py serve [--host 127.0.0.1] [--port 8000] [--certificate cert.pem --key key.pem]
 python main.py record [--minutes 5]
 python main.py page
 python main.py watch [--fee 0.0002] [--minutes 5] [--budget 1000] [--least 0.01]
@@ -45,6 +45,8 @@ def main():
     serve_command = commands.add_parser("serve", help="start the REST API")
     serve_command.add_argument("--host", default="127.0.0.1")
     serve_command.add_argument("--port", type=int, default=8000)
+    serve_command.add_argument("--certificate", help="PEM file, turns on HTTPS")
+    serve_command.add_argument("--key", help="PEM file that belongs to the certificate")
     commands.add_parser("build", help="compile the C++ engine (needs g++)")
     commands.add_parser("page", help="write docs/index.html from the recording")
     record_command = commands.add_parser("record", help="record real prices for the page (needs build)")
@@ -76,10 +78,11 @@ def main():
 
     if options.command == "serve":
         try:
-            server = make_server(options.host, options.port, password_from_environment())
-        except ValueError as error:
+            server = make_server(options.host, options.port, password_from_environment(), options.certificate,
+                                 options.key)
+        except (ValueError, OSError) as error:   # OSError: the port is taken, or a file is missing
             sys.exit(f"Error: {error}")
-        print(f"Open http://{options.host}:{options.port}")
+        print(f"Open http{'s' if options.certificate else ''}://{options.host}:{options.port}")
         try:
             server.serve_forever()
         except KeyboardInterrupt:

@@ -117,6 +117,7 @@ class PriceStream:
         self.pairs = {}               # symbol -> place in self.current
         self.current = []
         self.connected = False
+        self.connections = 0          # more than one means it was lost and came back
         self.heard = 0                # when the last message arrived
         self.counts = {}              # second -> how many prices arrived in it
         self.stopped = False
@@ -171,6 +172,7 @@ class PriceStream:
             if self.on_connect:
                 self.on_connect([dict(quote) for quote in quotes])
             self.connected = True
+            self.connections += 1
             last_price = time.monotonic()
             for message in self.websocket.messages():
                 self.heard = time.monotonic()
@@ -210,6 +212,11 @@ class PriceStream:
             return None
         with self.lock:
             return [dict(quote) for quote in self.current]
+
+    def state(self):
+        """For /health."""
+        return {"connected": self.connected, "connections": self.connections, "prices_per_second": self.speed(),
+                "seconds_since_last_message": round(time.monotonic() - self.heard, 1) if self.heard else None}
 
     def speed(self):
         """Prices received per second, over the last five whole seconds."""

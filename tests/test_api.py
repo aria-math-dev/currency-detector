@@ -1,8 +1,13 @@
 import base64
 import io
 import json
+import os
 import re
+import shutil
 import socket
+import ssl
+import subprocess
+import tempfile
 import threading
 import unittest
 import urllib.error
@@ -63,7 +68,8 @@ class ApiTests(unittest.TestCase):
                 return error.code, json.load(error)
 
     def test_get(self):
-        self.assertEqual(self.call("/health"), (200, {"status": "ok"}))
+        status, health = self.call("/health")
+        self.assertEqual((status, health["status"], health["visitors"]), (200, "ok", 0))
         self.assertEqual(len(self.call("/rates?source=sample")[1]["quotes"]), 5)
         self.assertTrue(self.call("/arbitrage?source=sample")[1]["found"])
         self.assertFalse(self.call("/arbitrage?source=sample&fee=0.01")[1]["found"])
@@ -180,6 +186,25 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(status("/health", "me", "wrong"), 401)
             self.assertEqual(status("/arbitrage?source=sample", "me"), 401)
             self.assertEqual(status("/health", "me", "s\u00e9cret"), 200)
+
+    @unittest.skipIf(shutil.which("openssl") is None, "openssl is not installed")
+    def test_https(self):
+        with tempfile.TemporaryDirectory() as folder:
+            certificate, key = os.path.join(folder, "cert.pem"), os.path.join(folder, "key.pem")
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj",
+                            "/CN=localhost", "-addext", "subjectAltName=DNS:localhost", "-keyout", key,
+                            "-out", certificate], check=True, capture_output=True)
+            server = make_server(port=0, certificate=certificate, key=key)
+            trusted = ssl.create_default_context(cafile=certificate)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        # Somebody who connects and says nothing must not keep the others waiting.
+        with socket.create_connection(("127.0.0.1", server.server_port)):
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                                                 urllib.request.HTTPSHandler(context=trusted))
+            with opener.open(f"https://localhost:{server.server_port}/health", timeout=5) as response:
+                self.assertEqual(json.load(response)["status"], "ok")
 
     def test_safe_headers(self):
         with self.opener.open(f"http://127.0.0.1:{self.server.server_port}/health") as response:

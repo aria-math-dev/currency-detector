@@ -55,6 +55,7 @@ dt{color:#b9bdc7}dt::after{content:":"}dd{margin:0;font-weight:700}
 .crowded .rate{font-size:14px}.crowded .rate.box{font-size:12.5px}.crowded .name{font-size:14.5px}.crowded .thin{font-size:13px}
 .live:hover .drop,.live:focus-within .drop{display:grid}.live .drop{display:none}.live{position:relative}.live a.head{display:flex;align-items:center;gap:12px;height:50px;padding:0 16px;color:var(--soft)}
 .glow{filter:drop-shadow(0 0 6px color-mix(in srgb,var(--tone) 75%,transparent))}
+.loops .way{color:var(--soft);background:var(--head)}
 .note{color:var(--soft);margin:0;padding:10px 14px}
 .loops{overflow-x:auto}.loops td,.loops th{padding:9px 14px;text-align:right;white-space:nowrap;border-top:1px solid var(--line)}.loops tr>:first-child{text-align:left}.loops h2{padding:10px 14px}.pairs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:0 24px;align-items:start}.pairs td{white-space:normal}
 @media(max-width:860px){.view{grid-template-columns:minmax(0,1fr)}.side{order:9;position:static;height:auto}.rail{display:none}.inner{display:block}.fee .drop{right:auto;left:0}.status{flex-wrap:wrap}.status>:first-child{flex:1 0 100%}.status dl{gap:0 20px}.status dl div+div{border:0;padding:0;margin-left:0}}

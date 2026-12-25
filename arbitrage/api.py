@@ -16,6 +16,7 @@ import hmac
 import ipaddress
 import json
 import os
+import ssl
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -40,6 +41,7 @@ SAFE_HEADERS = {
     "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
 
 prices = {"stream": None, "lock": threading.Lock()}
+started = time.monotonic()
 screens = Screens()
 newest = {}   # source -> (when, quotes), so that many visitors cause one request
 
@@ -50,6 +52,13 @@ def price_stream():
         if prices["stream"] is None:
             prices["stream"] = PriceStream().start()
         return prices["stream"]
+
+
+def health():
+    """For whoever watches the server: is it up, and are prices coming in?"""
+    stream = prices["stream"]
+    return {"status": "ok", "up_seconds": round(time.monotonic() - started), "visitors": screens.visitors,
+            "screens": len(screens.open), "stream": stream.state() if stream else "not needed yet"}
 
 
 def live_quotes(source):
@@ -119,7 +128,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/":
             self.answer_page(source, query.get("fee", "0"), "pause" in query)
         elif url.path == "/health":
-            self.answer(lambda: {"status": "ok"})
+            self.answer(health)
         elif url.path == "/rates":
             self.answer(lambda: {"source": source, "quotes": get_quotes(source)})
         elif url.path == "/arbitrage":
@@ -242,11 +251,18 @@ def only_this_computer(host):
         return False
 
 
-def make_server(host="127.0.0.1", port=8000, password=None):
+def make_server(host="127.0.0.1", port=8000, password=None, certificate=None, key=None):
+    """With a certificate and its key (PEM files), the server speaks HTTPS."""
     if not password and not only_this_computer(host):
         raise ValueError("others could connect, so set a password first, in ARBITRAGE_PASSWORD")
     server = Server((host, port), Handler)
     server.password = password or None
+    if certificate:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.load_cert_chain(certificate, key)
+        # Shake hands when a visitor's own thread first reads, so a slow one does not block the others.
+        server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
     return server
 
 

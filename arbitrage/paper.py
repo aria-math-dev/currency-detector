@@ -6,12 +6,17 @@ has a price limit: if the price got worse meanwhile, it does not fill. Then we
 are stuck halfway, holding a currency we never wanted, and must sell it at
 whatever it is worth now. The exchange also rounds sizes down to fixed steps
 and refuses orders below a minimum.
+
+Somebody who already owns some of every currency can send all orders at once.
+That takes one delay instead of one per trade. But now each order fills or
+fails by itself, and what does not match up must be sold or bought back.
 """
 
 import json
 import math
 import time
 import urllib.request
+from collections import namedtuple
 from urllib.parse import quote as url_text
 
 from arbitrage.rates import RatesUnavailable
@@ -219,11 +224,67 @@ class Trip:
         return self.cash * self.worth
 
 
-class PaperTrader:
-    """Sends one trip per delay around each gap that promises enough.
+class TripAtOnce(Trip):
+    """The same journey with all orders sent together, paid from money we keep in every currency."""
 
-    limits are the settings of the Guard of each account, see risk.py. here is
-    the measured delay of this computer, which gets an account of its own.
+    def __init__(self, delay, path, start, now, market, fee):
+        super().__init__(delay, path, start, now, market)
+        self.amounts = [start]    # what each trade gives away
+        for source, target in zip(path, path[1:]):
+            price, _, selling = price_of(source, target, market)
+            self.amounts.append(self.amounts[-1] * (price if selling else 1 / price) * (1 - fee))
+        self.short = {}           # currency -> amount we must buy back
+
+    def trade(self, market, rules, fee):
+        change = dict.fromkeys(self.path, 0.0)
+        results = []
+        for leg, (source, target) in enumerate(zip(self.path, self.path[1:])):
+            result = fill(source, target, self.amounts[leg], market, rules, fee, self.limits[leg])
+            used, received = result or (0.0, 0.0)
+            change[source] -= used
+            change[target] += received
+            results.append((result, used))
+        self.leg = len(self.limits)
+        if not any(used for _, used in results):
+            self.outcome = "refused" if any(result is None for result, _ in results) else "missed"
+            return
+        self.cash = change.pop(self.path[0])
+        for leg, name in enumerate(self.path[1:-1], 1):
+            if abs(change[name]) > 1e-9 * self.amounts[leg]:
+                (self.stuck if change[name] > 0 else self.short)[name] = abs(change[name])
+        self.planned = all(used for _, used in results) and self.dust_only(market, rules)
+
+    def go_home(self, market, rules, fee):
+        for name, amount in self.short.items():
+            # Buying back costs what selling the same amount would bring, plus the spread and the fee.
+            self.cash -= self.cost_of(name, amount, market, fee)
+        bought = bool(self.short)
+        self.short = {}
+        return super().go_home(market, rules, fee) or bought
+
+    def cost_of(self, name, amount, market, fee):
+        """What this much of a currency costs in our own, directly or through another one."""
+        home = self.path[0]
+        for middle in [home] + HOMES:
+            if middle != name and price_of(middle, name, market) and (
+                    middle == home or price_of(home, middle, market)):
+                for source, target in ((middle, name), (home, middle)):
+                    if source != target:
+                        price, _, selling = price_of(source, target, market)
+                        amount = amount / (price if selling else 1 / price) / (1 - fee)
+                return amount
+        return amount * dollars(name, market) / dollars(home, market)
+
+
+Account = namedtuple("Account", "delay at_once")
+
+
+class PaperTrader:
+    """Sends one trip per account around each gap that promises enough.
+
+    There are two accounts per delay: one sends its orders one by one, the other
+    all at once. here is the measured delay of this computer, which gets accounts
+    of its own. limits are the settings of the Guard of each account, see risk.py.
     """
 
     def __init__(self, fee, rules=None, budget=BUDGET, least=LEAST, here=None, **limits):
@@ -232,12 +293,13 @@ class PaperTrader:
         self.budget = budget
         self.least = least
         self.here = here
-        self.delays = DELAYS + [here] if here is not None else DELAYS
+        delays = DELAYS + [here] if here is not None else DELAYS
+        accounts = [Account(delay, at_once) for at_once in (False, True) for delay in delays]
         self.open = False       # is there a gap worth trading right now?
         self.opened = []        # (when, path, dollars promised) of each such gap
-        self.trips = []
-        self.done = {delay: [] for delay in self.delays}
-        self.guards = {delay: Guard(**limits) for delay in self.delays}
+        self.trips = []         # (account, trip) under way
+        self.done = {account: [] for account in accounts}
+        self.guards = {account: Guard(**limits) for account in accounts}
 
     def look(self, now, loops, market, tradable=True):
         """loops: (weight, path) of loops that pay. Trade the one that promises the most dollars."""
@@ -253,11 +315,14 @@ class PaperTrader:
             return
         if not self.open and tradable:
             self.opened.append((time.time(), path, promise))
-            for delay in self.delays:
-                if self.guards[delay].allows(sum(trip.delay == delay for trip in self.trips)):
-                    trip = Trip(delay, path, start, now, market)
+            for account, guard in self.guards.items():
+                if guard.allows(sum(other == account for other, _ in self.trips)):
+                    if account.at_once:
+                        trip = TripAtOnce(account.delay, path, start, now, market, self.fee)
+                    else:
+                        trip = Trip(account.delay, path, start, now, market)
                     trip.gap = len(self.opened) - 1
-                    self.trips.append(trip)
+                    self.trips.append((account, trip))
             self.settle(now, market)
         self.open = True
 
@@ -265,12 +330,12 @@ class PaperTrader:
         """Carry out the orders that arrived by now, at the prices that were true until now."""
         if not self.trips:
             return
-        for trip in self.trips:
+        for account, trip in self.trips:
             trip.run(now, market, self.rules, self.fee)
             if trip.outcome:
-                self.done[trip.delay].append(trip)
-                self.guards[trip.delay].ended(trip.profit())
-        self.trips = [trip for trip in self.trips if trip.outcome is None]
+                self.done[account].append(trip)
+                self.guards[account].ended(trip.profit())
+        self.trips = [(account, trip) for account, trip in self.trips if trip.outcome is None]
 
     def forget(self):
         """The connection broke, so nobody knows how these trips would have ended."""
@@ -278,10 +343,11 @@ class PaperTrader:
         self.open = False
 
     def results(self):
-        """One row per delay: how many trips ended how, and the dollars."""
+        """One row per account: how many trips ended how, and the dollars."""
         rows = []
-        for delay, trips in self.done.items():
-            row = {"delay": delay, "here": delay == self.here, "dollars": sum(trip.profit() for trip in trips)}
+        for account, trips in self.done.items():
+            row = {"delay": account.delay, "at_once": account.at_once, "here": account.delay == self.here,
+                   "dollars": sum(trip.profit() for trip in trips)}
             for name in ("finished", "broken", "missed", "refused"):
                 row[name] = sum(trip.outcome == name for trip in trips)
             rows.append(row)
@@ -292,17 +358,17 @@ class PaperTrader:
         text = [f"Gaps worth at least ${self.least:g} (with at most ${self.budget:g}): {len(promised)}"]
         if promised:
             text[0] += f", promising ${sum(promised):.2f} in total and ${max(promised):.2f} at best"
-        for row in self.results():
-            delay, trips = row["delay"], self.done[row["delay"]]
+        for (account, trips), row in zip(self.done.items(), self.results()):
             if trips:
-                text.append(f"Trading them, {delay * 1000:.0f} ms per order{' (from here)' if row['here'] else ''}: "
+                way = "all orders at once" if account.at_once else "one order after the other"
+                text.append(f"{way}, {account.delay * 1000:.0f} ms{' (from here)' if row['here'] else ''}: "
                             f"{row['finished']} finished, {row['broken']} broken off halfway, "
                             f"{row['missed']} missed, {row['refused']} refused as too small, "
                             f"result {row['dollars']:+.4f} dollars")
                 worst = min(trips, key=lambda trip: trip.profit())
                 if worst.profit() < 0:
                     text.append(f"    worst one: {worst.profit():+.4f} dollars, {'>'.join(worst.path)}")
-            guard = self.guards[delay]
+            guard = self.guards[account]
             if guard.halted:
                 text.append(f"    stopped: {guard.halted}. {guard.refused} later gaps were left alone")
         return text

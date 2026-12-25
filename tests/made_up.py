@@ -90,7 +90,7 @@ def make_recording():
         for quote in quotes:
             quote["time"] = 1798183800
     plain = [[{key: quote[key] for key in ("base", "quote", "bid", "ask")} for quote in quotes] for quotes in ticks]
-    rows = [{"delay": delay, "here": delay > 0, "dollars": dollars, "finished": 3, "broken": 2, "missed": 1, "refused": 0}
+    rows = [{"delay": delay, "here": delay > 0, "at_once": False, "dollars": dollars, "finished": 3, "broken": 2, "missed": 1, "refused": 0}
             for delay, dollars in ((0, 1.5), (0.01, -0.25))]
     return {"recorded": "2026-12-25T07:30:00+00:00", "every": 1.5,
             "markets": {"all": pack(ticks), "forex": pack(plain), "india": pack(plain)},
