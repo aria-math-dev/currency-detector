@@ -1,4 +1,4 @@
-// Looks through one day of real trades, second by second, for loops of 3 trades that would have paid.
+// Looks through one day of real trades, second by second, for loops of 3 or more trades that would have paid.
 #pragma once
 
 #include <algorithm>
@@ -12,68 +12,110 @@ struct LevelResult {
     double sum = 0;         // all those tries together, in percent of the money put in
 };
 
-struct Triangle {
-    int trades[3];
+struct TradeLoop {
+    std::vector<int> trades;
 };
 
-inline std::vector<Triangle> listTriangles(int nodeCount, const std::vector<int>& source,
-                                           const std::vector<int>& target) {
+// Adds every loop that starts at path[0] and only visits higher numbers, so each loop is listed once.
+inline void walk(int nodeCount, const std::vector<int>& between, std::vector<int>& path, std::vector<int>& used,
+                 int longest, std::vector<TradeLoop>& found) {
+    int last = path.back();
+    if ((int)path.size() >= 3 && between[last * nodeCount + path[0]] >= 0) {
+        TradeLoop loop;
+        for (int i = 0; i < (int)path.size(); i++) {
+            int next = path[(i + 1) % path.size()];
+            loop.trades.push_back(between[path[i] * nodeCount + next]);
+        }
+        found.push_back(loop);
+    }
+    if ((int)path.size() == longest) {
+        return;
+    }
+    for (int next = path[0] + 1; next < nodeCount; next++) {
+        if (!used[next] && between[last * nodeCount + next] >= 0) {
+            used[next] = 1;
+            path.push_back(next);
+            walk(nodeCount, between, path, used, longest, found);
+            path.pop_back();
+            used[next] = 0;
+        }
+    }
+}
+
+// All loops of 3 to longest trades.
+inline std::vector<TradeLoop> listLoops(int nodeCount, const std::vector<int>& source, const std::vector<int>& target,
+                                   int longest) {
     std::vector<int> between(nodeCount * nodeCount, -1);
     for (int i = 0; i < (int)source.size(); i++) {
         between[source[i] * nodeCount + target[i]] = i;
     }
-    std::vector<Triangle> found;
-    for (int a = 0; a < nodeCount; a++) {
-        for (int b = a + 1; b < nodeCount; b++) {        // a is the lowest number, so each loop is listed once
-            for (int c = a + 1; c < nodeCount; c++) {
-                int first = between[a * nodeCount + b], second = between[b * nodeCount + c];
-                int third = between[c * nodeCount + a];
-                if (b != c && first >= 0 && second >= 0 && third >= 0) {
-                    found.push_back({{first, second, third}});
-                }
-            }
-        }
+    std::vector<TradeLoop> found;
+    std::vector<int> used(nodeCount, 0);
+    for (int first = 0; first < nodeCount; first++) {
+        std::vector<int> path = {first};
+        walk(nodeCount, between, path, used, longest, found);
     }
     return found;
 }
 
 // gain[trade * seconds + t] is log(rate) of the last trade in second t, or NAN if there was none.
 // Returns the seconds in which at least one whole loop was traded. highest is the best loop's gain.
-inline long long lookThroughDay(int seconds, const double* gain, const std::vector<Triangle>& loops, int levels,
-                                const double* fees, LevelResult* results, double* highest) {
-    std::vector<double> best(seconds, -INFINITY);
-    std::vector<int> which(seconds, -1);
-    auto total = [&](const Triangle& loop, int t) {
-        return gain[(size_t)loop.trades[0] * seconds + t] + gain[(size_t)loop.trades[1] * seconds + t] +
-               gain[(size_t)loop.trades[2] * seconds + t];
+inline long long lookThroughDay(int seconds, const double* gain, const std::vector<TradeLoop>& loops, int longest,
+                                int levels, const double* fees, LevelResult* results, double* highest) {
+    // A longer loop pays more fees, so keep the best loop of each length and compare them at each fee.
+    std::vector<double> best((size_t)(longest + 1) * seconds, -INFINITY);
+    std::vector<int> which((size_t)(longest + 1) * seconds, -1);
+    auto total = [&](const TradeLoop& loop, int t) {
+        double sum = 0;
+        for (int trade : loop.trades) {
+            sum += gain[(size_t)trade * seconds + t];
+        }
+        return sum;
     };
     for (int i = 0; i < (int)loops.size(); i++) {
+        size_t row = loops[i].trades.size() * (size_t)seconds;
         for (int t = 0; t < seconds; t++) {
             double sum = total(loops[i], t);   // NAN if a trade is missing, and then never larger
-            if (sum > best[t]) {
-                best[t] = sum;
-                which[t] = i;
+            if (sum > best[row + t]) {
+                best[row + t] = sum;
+                which[row + t] = i;
             }
         }
     }
     long long checked = 0;
     for (int t = 0; t < seconds; t++) {
-        if (which[t] == -1) {
+        bool any = false;
+        for (int length = 3; length <= longest; length++) {
+            size_t place = (size_t)length * seconds + t;
+            if (which[place] != -1) {
+                any = true;
+                *highest = std::max(*highest, best[place] / length);   // per trade
+            }
+        }
+        if (!any) {
             continue;
         }
         checked++;
-        *highest = std::max(*highest, best[t]);
-        double later = t + 1 < seconds ? total(loops[which[t]], t + 1) : NAN;
         for (int level = 0; level < levels; level++) {
-            double cost = 3 * std::log(1 - fees[level]);
-            if (best[t] + cost <= 1e-12) {
+            double fee = std::log(1 - fees[level]);
+            double now = -INFINITY;
+            int chosen = -1;
+            for (int length = 3; length <= longest; length++) {
+                size_t place = (size_t)length * seconds + t;
+                if (which[place] != -1 && best[place] + length * fee > now) {
+                    now = best[place] + length * fee;
+                    chosen = which[place];
+                }
+            }
+            if (now <= 1e-12) {
                 continue;
             }
             results[level].open++;
+            double later = t + 1 < seconds ? total(loops[chosen], t + 1) + loops[chosen].trades.size() * fee : NAN;
             if (!std::isnan(later)) {
                 results[level].tried++;
-                results[level].won += later + cost > 1e-12;
-                results[level].sum += 100 * std::expm1(later + cost);
+                results[level].won += later > 1e-12;
+                results[level].sum += 100 * std::expm1(later);
             }
         }
     }

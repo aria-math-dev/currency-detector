@@ -71,6 +71,7 @@ def main():
             command.add_argument("--minutes", type=float, default=5)
     history_command = commands.add_parser("history", help="look for loops in weeks of real trades (needs build)")
     history_command.add_argument("--days", type=int, default=30)
+    history_command.add_argument("--longest", type=int, default=3, choices=[3, 4, 5], help="most trades in a loop")
     log_command = commands.add_parser("log", help="record live scans to a CSV file")
     log_command.add_argument("--days", type=float, default=7)
     log_command.add_argument("--every", type=float, default=60, help="seconds between scans")
@@ -121,14 +122,15 @@ def main():
 
     if options.command == "history":
         try:
-            rows = add_up(history(options.days))
+            rows = add_up(history(options.days, longest=options.longest))
         except RatesUnavailable as error:
             sys.exit(f"Error: {error}")
         for row in rows:
             print(f"fee {row['fee'] * 100:g}%: a loop paid in {row['open']:,.0f} seconds ({row['share']:.4f}%). "
                   + (f"Tried a second later {row['tried']:,} times: {row['won']:.1f}% won, "
                      f"{row['average']:+.4f}% on average" if row["tried"] else "Never could be tried a second later"))
-        write_page()
+        if options.longest == 3:
+            write_page()
         return
 
     if options.command == "delay":

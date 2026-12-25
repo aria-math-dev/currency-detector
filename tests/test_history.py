@@ -70,6 +70,44 @@ class HistoryTests(unittest.TestCase):
             self.assertEqual([level["open"], level["tried"], level["won"]], result[:3])
             self.assertAlmostEqual(level["sum"], result[3])
 
+    @unittest.skipIf(shutil.which("g++") is None, "g++ is not installed")
+    def test_longer_loops_give_the_same_answer_as_trying_every_loop(self):
+        if engine.load() is None:
+            engine.build()
+        engine.library = engine.load()
+        rng = random.Random(7)
+        seconds, fees = 300, [0, 0.0005, 0.001]
+        day, rates = {}, {}
+        for base, quote in ("AB", "BC", "AC", "CD", "AD", "BD"):
+            sell = [math.log(rng.gauss(1, 0.002)) if rng.random() < 0.7 else math.nan for _ in range(seconds)]
+            buy = [math.log(rng.gauss(1, 0.002)) if rng.random() < 0.7 else math.nan for _ in range(seconds)]
+            day[(base, quote)] = (sell, buy, 10)
+            rates[(base, quote)], rates[(quote, base)] = sell, buy
+        loops = [loop for length in (3, 4) for loop in permutations("ABCD", length) if loop[0] == min(loop)]
+
+        def gain(loop, t, fee):
+            trades = len(loop)
+            return sum(rates[(loop[i], loop[(i + 1) % trades])][t] for i in range(trades)) + trades * math.log(1 - fee)
+
+        answer = look_through(day, fees, longest=4)
+        self.assertEqual(answer["loops"], len(loops))
+        for fee, level in zip(fees, answer["levels"]):
+            opened = tried = won = 0
+            total = 0.0
+            for t in range(seconds):
+                known = [(gain(loop, t, fee), loop) for loop in loops if not math.isnan(gain(loop, t, fee))]
+                if not known or max(known)[0] <= 1e-12:
+                    continue
+                opened += 1
+                later = gain(max(known)[1], t + 1, fee) if t + 1 < seconds else math.nan
+                if not math.isnan(later):
+                    tried += 1
+                    won += later > 1e-12
+                    total += 100 * math.expm1(later)
+            self.assertGreater(tried, 10)
+            self.assertEqual([level["open"], level["tried"], level["won"]], [opened, tried, won])
+            self.assertAlmostEqual(level["sum"], total)
+
     def test_adding_up_days(self):
         def day(opened, tried, won, total):
             return {"checked": 100, "levels": [{"open": opened, "tried": tried, "won": won, "sum": total},

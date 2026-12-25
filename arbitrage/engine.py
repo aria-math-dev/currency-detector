@@ -51,8 +51,8 @@ def load():
             ("market_lowest_average", decimal, [handle]),
             ("market_listen", whole, [handle]),
             ("market_tick", whole, [handle, whole, decimal, decimals, numbers]),
-            ("history_day", ctypes.c_longlong, [whole, whole, numbers, numbers, whole, decimals, whole, decimals,
-                                                decimals, decimals, numbers])]:
+            ("history_day", ctypes.c_longlong, [whole, whole, numbers, numbers, whole, decimals, whole, whole,
+                                                decimals, decimals, decimals, numbers])]:
         function = getattr(library, name)
         function.restype, function.argtypes = result, takes
     return library

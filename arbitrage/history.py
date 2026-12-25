@@ -74,7 +74,7 @@ def fetch_day(symbol, date):
     raise RatesUnavailable(f"Could not get the trades of {symbol} on {date}: {problem}")
 
 
-def look_through(day, fees=FEES):
+def look_through(day, fees=FEES, longest=3):
     """What one day says. day: {(base, quote): (selling, buying, count)}, all lists equally long."""
     names, sources, targets, gains, seconds = {}, [], [], array("d"), 0
     for (base, quote), (selling, buying, _) in day.items():
@@ -89,14 +89,14 @@ def look_through(day, fees=FEES):
     highest, loops = ctypes.c_double(), ctypes.c_int()
     checked = engine.library.history_day(
         len(names), count, (ctypes.c_int * count)(*sources), (ctypes.c_int * count)(*targets), seconds,
-        (ctypes.c_double * len(gains)).from_buffer(gains), levels, (ctypes.c_double * levels)(*fees),
+        (ctypes.c_double * len(gains)).from_buffer(gains), longest, levels, (ctypes.c_double * levels)(*fees),
         results, ctypes.byref(highest), ctypes.byref(loops))
     return {"checked": checked, "loops": loops.value, "trades": sum(count for _, _, count in day.values()),
-            "highest_fee": -math.expm1(-highest.value / 3) if checked else 0,
+            "highest_fee": -math.expm1(-highest.value) if checked else 0,
             "levels": [dict(zip(("open", "tried", "won", "sum"), results[4 * i:4 * i + 4])) for i in range(levels)]}
 
 
-def history(days, last=None):
+def history(days, last=None, longest=3):
     """Look through this many days, up to yesterday, and save the result."""
     pairs = [(quote["base"], quote["quote"]) for quote in fetch_binance()]
     last = last or datetime.now(timezone.utc).date() - timedelta(days=1)
@@ -109,12 +109,14 @@ def history(days, last=None):
             if not day:
                 print(date, "is not published yet", flush=True)
                 continue
-            found.append({"date": date, "pairs": len(day), **look_through(day)})
+            found.append({"date": date, "pairs": len(day), **look_through(day, longest=longest)})
             print(date, json.dumps(found[-1]), flush=True)
     if not found:
         raise RatesUnavailable("Binance has published none of these days")
     result = {"fees": FEES, "days": found}
-    with open(HISTORY_FILE, "w", encoding="utf-8") as file:
+    # Longer loops go to their own file, so the page keeps its 3-trade table.
+    path = HISTORY_FILE if longest == 3 else HISTORY_FILE.replace(".json", f"_{longest}.json")
+    with open(path, "w", encoding="utf-8") as file:
         json.dump(result, file)
     return result
 
