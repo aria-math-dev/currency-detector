@@ -90,6 +90,7 @@ class PaperTests(unittest.TestCase):
     def test_nobody_buys_so_patience_ends(self):
         thin = market(btc_bid=50.0)
         thin[("BTC", "USDT")]["bid_size"] = 0.001
+        thin[("ETH", "BTC")]["ask"] = 11   # or it would go home through ETH
         journey = trip(0.05, market(), later=[(0.12, thin)])
         self.assertEqual(journey.outcome, "broken")
         self.assertAlmostEqual(journey.profit(), -50)
