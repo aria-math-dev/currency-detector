@@ -52,7 +52,7 @@ dt{color:#b9bdc7}dt::after{content:":"}dd{margin:0;font-weight:700}
 .graph{background:linear-gradient(#262b35 1px,transparent 1px) 0 0/100% 98px,linear-gradient(90deg,#262b35 1px,transparent 1px) 60px 0/166px 100%}
 .graph svg{display:block;width:100%;max-width:980px;margin:auto}.graph text{text-anchor:middle;fill:var(--ink)}
 .graph .thin{fill:#c0c4cd;font-size:14.5px;paint-order:stroke;stroke:var(--panel);stroke-width:4px}.graph .rate{font-size:16.5px}.graph .name{font-size:19px}
-.crowded .rate{font-size:14px}.crowded .name{font-size:14.5px}.crowded .thin{font-size:13px}
+.crowded .rate{font-size:14px}.crowded .rate.box{font-size:12.5px}.crowded .name{font-size:14.5px}.crowded .thin{font-size:13px}
 .live:hover .drop,.live:focus-within .drop{display:grid}.live .drop{display:none}.live{position:relative}.live a.head{display:flex;align-items:center;gap:12px;height:50px;padding:0 16px;color:var(--soft)}
 .glow{filter:drop-shadow(0 0 6px color-mix(in srgb,var(--tone) 75%,transparent))}
 .note{color:var(--soft);margin:0;padding:10px 14px}

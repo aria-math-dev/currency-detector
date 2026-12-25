@@ -83,14 +83,21 @@ def paper_results(watcher):
 
 
 def record(seconds):
-    """Follow Binance for some seconds, and all three markets for the last part of them."""
+    """Follow Binance for some seconds, and the other markets too for the last part of them."""
     watcher = Watcher(FEE, lambda row: None, fetch_rules(fetch_binance()))
     stream = PriceStream()
     stream.on_connect, stream.listener = watcher.reset, watcher.on_price
     stream.start()
+    sources = {}
+    for name, fetch in (("forex", fetch_forex), ("india", fetch_india)):
+        try:
+            fetch()
+            sources[name] = fetch
+        except RatesUnavailable as error:
+            print(f"Leaving out {name}. {error}", flush=True)
     count = STEPS + MOMENTS
     time.sleep(max(5, seconds - count * EVERY))
-    ticks = {"binance": [], "forex": [], "india": []}
+    ticks = {name: [] for name in ("binance", *sources)}
     began = time.monotonic()
     with ThreadPoolExecutor() as pool:
         for i in range(count):
@@ -98,9 +105,9 @@ def record(seconds):
             quotes = stream.quotes()
             if quotes is None:
                 raise RatesUnavailable("lost the Binance stream while recording")
-            forex, india = pool.submit(fetch_forex), pool.submit(fetch_india)
-            for name, tick in (("binance", quotes), ("forex", forex.result()), ("india", india.result())):
-                ticks[name].append(tick)
+            ticks["binance"].append(quotes)
+            for name, answer in [(name, pool.submit(fetch)) for name, fetch in sources.items()]:
+                ticks[name].append(answer.result())
     stream.listener = None
     stream.stop()
     time.sleep(0.2)   # let a price that is being handled finish
@@ -108,7 +115,6 @@ def record(seconds):
     watcher.end(time.monotonic(), seen=False)
     add_history(add_day_prices(ticks["binance"][-1]))
     result = {"recorded": datetime.now(timezone.utc).isoformat(timespec="seconds"), "every": EVERY,
-              "forex_time": max(quote["time"] for quote in ticks["forex"][-1]),
               "markets": {name: pack(rows) for name, rows in ticks.items()}, "paper": paper_results(watcher)}
     with open(RECORDING, "w", encoding="utf-8") as file:
         json.dump(result, file, separators=(",", ":"))

@@ -77,6 +77,13 @@ def fetch_binance():
         raise RatesUnavailable(f"Could not get Binance rates: {error}") from error
 
 
+def ask(url):
+    """Some sites refuse Python's standard name, so say which program is asking."""
+    request = urllib.request.Request(url, headers={
+        "User-Agent": "currency-arbitrage-detector (github.com/aria-math-dev/currency-arbitrage-detector)"})
+    return urllib.request.urlopen(request, timeout=10)
+
+
 def parse_forex(text):
     """Rows like EUR/USD,1798183659761,1.06,841,1.07,069,...: each price is split in two parts."""
     quotes = []
@@ -97,7 +104,7 @@ def parse_forex(text):
 
 def fetch_forex():
     try:
-        with urllib.request.urlopen(FOREX_URL, timeout=10) as response:
+        with ask(FOREX_URL) as response:
             quotes = parse_forex(response.read().decode())
     except (OSError, ValueError) as error:
         raise RatesUnavailable(f"Could not get forex rates: {error}") from error
@@ -120,9 +127,8 @@ def parse_india(tickers):
 
 def fetch_india():
     # Without a browser-like name the exchange may refuse the request.
-    request = urllib.request.Request(INDIA_URL, headers={"User-Agent": "currency-arbitrage-detector"})
     try:
-        with urllib.request.urlopen(request, timeout=10) as response:
+        with ask(INDIA_URL) as response:
             quotes = parse_india(json.load(response))
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise RatesUnavailable(f"Could not get CoinDCX rates: {error}") from error

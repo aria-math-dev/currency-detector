@@ -42,11 +42,11 @@ class SavedPageTests(unittest.TestCase):
             self.assertEqual(file.read(), saved_page(), "run: python main.py page")
 
     def test_the_recording_is_real_and_complete(self):
-        for source, pairs in (("recorded", 60), ("recorded-forex", 8), ("recorded-india", 15)):
-            moments = get_moments(source)
-            self.assertEqual(len(moments), MOMENTS)
-            self.assertGreaterEqual(len(moments[0]), pairs)
-            build_edges(moments[0])   # raises if a price makes no sense
+        moments = get_moments("recorded")
+        self.assertEqual(len(moments), MOMENTS)
+        self.assertGreater(len(moments[0]), 60)
+        for quotes in moments:
+            build_edges(quotes)   # raises if a price makes no sense
 
 
 class PageTests(unittest.TestCase):

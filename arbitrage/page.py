@@ -146,14 +146,19 @@ def fee_menu(fee, choices):
 def get_moments(source):
     """Every tick of a recording, or just the current prices of a live market."""
     if source in RECORDED:
-        return unpack(load_recording()["markets"][RECORDED[source]])
+        markets = load_recording()["markets"]
+        if RECORDED[source] not in markets:
+            raise ValueError(f"{SOURCES[source][0]} is not in the recording")
+        return unpack(markets[RECORDED[source]])
     return [get_quotes(source)]
 
 
 def saved_page():
     """All views in one file. Radio buttons and CSS choose which one is visible."""
     starts = {"recorded": 0.0001, "recorded-forex": 0, "recorded-india": 0}   # the fee each market opens with
-    views = [("recorded", fee) for fee in FEES] + [("recorded-forex", 0), ("recorded-india", 0)]
+    markets = load_recording()["markets"]
+    views = [("recorded", fee) for fee in FEES] + [(source, 0) for source in ("recorded-forex", "recorded-india")
+                                                   if RECORDED[source] in markets]
     radios = body = rules = ""
     for i, (source, fee) in enumerate(views):
         checked = " checked" if (source, fee) == ("recorded", starts["recorded"]) else ""

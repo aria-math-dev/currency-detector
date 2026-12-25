@@ -187,6 +187,10 @@ def draw_fee_chart(path, quotes, limit):
 
 # ---------- tables and numbers
 
+def cash(value):
+    return f"{value:,.2f}" if value >= 1 else f"{value:.4f}"
+
+
 def status_numbers(answer, quotes):
     if not answer.ranked:
         numbers = [("Best Loop", "none")]
@@ -198,8 +202,8 @@ def status_numbers(answer, quotes):
         numbers = [("Best Loop", f'<span class="{tone}">{percent(gain)}</span>')]
         worth = dollars(best["currency"], {(quote["base"], quote["quote"]): quote for quote in quotes})
         if best["max_start"] is not None and worth is not None:
-            numbers += [(word, f'<span class="{tone}">${number(abs(best["max_profit"]) * worth, 3)}</span>'),
-                        ("Most In", f"${best['max_start'] * worth:,.2f}")]
+            numbers += [(word, f'<span class="{tone}">${cash(abs(best["max_profit"]) * worth)}</span>'),
+                        ("Most In", f"${cash(best['max_start'] * worth)}")]
     numbers.append(("Break-even", number(answer.limit * 100, 3) + "%"))
     return "".join(f"<div><dt>{name}</dt><dd>{value}</dd></div>" for name, value in numbers)
 
