@@ -103,6 +103,7 @@ How a pretend trade works:
 - All at once: every order leaves together. That needs money waiting in every currency of the loop.
 - An order fills only at the price we saw or better, using the prices and sizes that were really there when it arrived. So if somebody else was faster, we notice.
 - If a price is gone halfway, we sell what we are holding the cheapest way there is at that moment, and take the loss.
+- After a trade, the same pair rests for a second. A gap often closes and opens again within milliseconds, and that is still the same offer.
 - Binance's own order minimums and size steps apply.
 - `watch` first measures how long an order from your computer needs, and trades with that delay too.
 

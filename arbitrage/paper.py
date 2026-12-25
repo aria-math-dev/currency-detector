@@ -29,6 +29,7 @@ BUDGET = 1000                   # dollars at most in one loop
 LEAST = 0.01                    # dollars a gap must promise before we trade it
 DELAYS = [0, 0.01, 0.05, 0.2]   # seconds each order needs to reach the exchange
 PATIENCE = 10                   # seconds before what is left unsold is counted at its price
+REST = 1                        # seconds before we trade a pair again, or we would count one offer many times
 HOMES = ["USDT", "USDC", "FDUSD", "EUR", "BTC", "ETH", "BNB"]   # what we would hold between trades
 
 
@@ -290,6 +291,10 @@ class TripAtOnce(Trip):
 Account = namedtuple("Account", "delay at_once")
 
 
+def pairs_of(path):
+    return {frozenset(trade) for trade in zip(path, path[1:])}
+
+
 class PaperTrader:
     """Sends one trip per account around each gap that promises enough.
 
@@ -307,6 +312,7 @@ class PaperTrader:
         delays = DELAYS + [here] if here is not None else DELAYS
         accounts = [Account(delay, at_once) for at_once in (False, True) for delay in delays]
         self.open = False       # is there a gap worth trading right now?
+        self.taken = {}         # pair -> when we last traded it
         self.opened = []        # (when, path, dollars promised) of each such gap
         self.trips = []         # (account, trip) under way
         self.done = {account: [] for account in accounts}
@@ -325,6 +331,10 @@ class PaperTrader:
             self.open = False
             return
         if not self.open and tradable:
+            pairs = pairs_of(path)
+            if any(now - self.taken.get(pair, -REST) < REST for pair in pairs):
+                return   # a gap can close and open again within milliseconds, but that is still the same offer
+            self.taken.update(dict.fromkeys(pairs, now))
             self.opened.append((time.time(), path, promise))
             for account, guard in self.guards.items():
                 if guard.allows(sum(other == account for other, _ in self.trips)):

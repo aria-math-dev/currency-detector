@@ -1,12 +1,12 @@
 name: Look through past weeks
 
-# Looks for loops in 30 days of trades that Binance publishes, and puts the result on the page.
+# Looks for loops in a year of trades that Binance publishes, and puts the result on the page.
 # Start it by hand: Actions > Look through past weeks > Run workflow.
 on:
   workflow_dispatch:
   push:
-    branches: [industry]
-    paths: [.github/workflows/history.yml]
+    branches: [main]
+    paths: [.github/workflows/history.yml]   # and whenever this file changes
 
 permissions:
   contents: write
@@ -14,17 +14,17 @@ permissions:
 jobs:
   history:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v5
       - run: python3 main.py build
-      - run: python3 main.py history --days 30
+      - run: python3 main.py history --days 365
       - run: python3 -m unittest
       - name: Save the result and the page
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/history.json docs/index.html
-          git commit -m "Look through 30 days of real trades"
+          git commit -m "Look through a year of real trades"
           git pull --rebase
           git push

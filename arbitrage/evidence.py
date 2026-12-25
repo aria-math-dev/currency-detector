@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 
 from arbitrage.engine import break_even_fee
 from arbitrage.graph import build_edges
-from arbitrage.paper import DELAYS, fetch_rules
+from arbitrage.paper import DELAYS, REST, fetch_rules, pairs_of
 from arbitrage.rates import RatesUnavailable, fetch_binance, fetch_forex, fetch_rupee, measure_delay
 from arbitrage.stream import PriceStream
 from arbitrage.watch import watch
@@ -104,6 +104,8 @@ def money(value):
 def conclude(folder):
     """The text of evidence/README.md."""
     runs, gaps = read(os.path.join(folder, "runs.csv")), read(os.path.join(folder, "gaps.csv"))
+    samples = [once(sample) for sample in by_sample(runs, gaps)]
+    gaps = [gap for sample in samples for gap in sample]
     minutes = sum(float(run["seconds"]) for run in runs) / 60
     days = OrderedDict.fromkeys(run["time_utc"][:10] for run in runs)
     shares = sorted(float(run["percent_open"]) for run in runs)
@@ -118,7 +120,6 @@ def conclude(folder):
             f"{sum(float(gap['promised']) for gap in gaps):,.2f} dollars together.\n",
             "| Orders | Delay | Gaps traded | Dollars | Samples that made money | Average per sample (95% range) |\n"
             "|---|---|---|---|---|---|"]
-    samples = by_sample(runs, gaps)
     delays = sorted(float(run["delay_here_ms"]) for run in runs)
     here = f"{delays[len(delays) // 2]:.0f} ms, measured from the computer that took the samples"
     names = {column: (WAYS[column[:column.rindex('_')]], here if column.endswith("here")
@@ -172,6 +173,21 @@ def by_sample(runs, gaps):
         samples.append(gaps[place:place + int(run["gaps"])])
         place += int(run["gaps"])
     return samples
+
+
+def once(sample):
+    """Without gaps on a pair that was traded less than REST seconds before: that is the same offer again.
+
+    The pretend trader does this itself now. The first samples were taken before it did.
+    """
+    taken, kept = {}, []
+    for gap in sample:
+        now = datetime.fromisoformat(gap["time_utc"]).timestamp()
+        pairs = pairs_of(gap["path"].split(">"))
+        if all(now - taken.get(pair, -REST) >= REST for pair in pairs):
+            taken.update(dict.fromkeys(pairs, now))
+            kept.append(gap)
+    return kept
 
 
 def average(samples, column):

@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 from arbitrage import evidence
-from arbitrage.evidence import GAP_COLUMNS, RUN_COLUMNS, add_rows, average, best_choice, careful, conclude, gap_rows, total
+from arbitrage.evidence import GAP_COLUMNS, RUN_COLUMNS, add_rows, average, best_choice, careful, conclude, gap_rows, once, total
 from arbitrage.paper import PaperTrader
 from tests.test_paper import PATH, market
 
@@ -13,6 +13,11 @@ def gap(promised, trades, result):
     names = "ABCDEFGH"
     row = dict.fromkeys(GAP_COLUMNS[3:], result)
     return {"time_utc": "2026-12-25T10:00:00", "path": ">".join(names[:trades] + "A"), "promised": promised, **row}
+
+
+def apart(gaps):
+    """The same gaps, but ten seconds after each other."""
+    return [{**row, "time_utc": f"2026-12-25T10:{i // 6:02}:{i % 6 * 10:02}"} for i, row in enumerate(gaps)]
 
 
 def text_rows(rows):
@@ -47,7 +52,7 @@ class EvidenceTests(unittest.TestCase):
             def run(day, gaps, rupee):
                 add_rows(os.path.join(folder, "runs.csv"), RUN_COLUMNS, [dict(zip(RUN_COLUMNS, (
                     f"2026-12-{day}T10:00:00+00:00", 300, 1000, 20.5, len(gaps), 91.2, rupee, 0)))])
-                add_rows(os.path.join(folder, "gaps.csv"), GAP_COLUMNS, gaps)
+                add_rows(os.path.join(folder, "gaps.csv"), GAP_COLUMNS, apart(gaps))
             run(25, [gap(0.02, 3, 0.5)] * 3, 0.18)
             text = conclude(folder)
             self.assertIn("1 sample on 1 day,", text)
@@ -69,6 +74,13 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(careful([good, bad, bad, bad, bad], "by_one_10"), (-10, 2))
         self.assertEqual(careful([good, good], "by_one_10"), (10, 1))         # the first one is never traded
 
+    def test_the_same_offer_counts_once(self):
+        times = ("00.000", "00.004", "00.900", "01.000", "01.500")
+        rows = [{"path": "A>B>C>A", "time_utc": f"2026-12-25T10:00:{second}"} for second in times]
+        rows.append({"path": "D>E>F>D", "time_utc": "2026-12-25T10:00:01.600"})
+        rows.append({"path": "E>D>G>E", "time_utc": "2026-12-25T10:00:01.700"})   # D and E again, the other way
+        self.assertEqual([row["time_utc"][-6:] for row in once(rows)], ["00.000", "01.000", "01.600"])
+
     def test_average_needs_enough_samples(self):
         samples = [text_rows([gap(0.02, 3, dollars)]) for dollars in (-1, -3)] * 5
         self.assertEqual(average(samples[:9], "by_one_10"), "needs 10 samples")
@@ -78,7 +90,7 @@ class EvidenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             add_rows(os.path.join(folder, "runs.csv"), RUN_COLUMNS, [dict(zip(RUN_COLUMNS, (
                 "2026-12-25T10:00:00+00:00", 300, 1000, 20.5, 50, 91.2, 0.1, 0)))])
-            add_rows(os.path.join(folder, "gaps.csv"), GAP_COLUMNS, [gap(0.02, 3, -0.1)] * 50)
+            add_rows(os.path.join(folder, "gaps.csv"), GAP_COLUMNS, apart([gap(0.02, 3, -0.1)] * 50))
             self.assertIn("| one order after the other | 10 ms | none of the 15 rules earned anything | | |", conclude(folder))
 
     def test_no_prices_from_a_market(self):

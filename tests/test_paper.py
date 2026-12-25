@@ -225,6 +225,16 @@ class PaperTests(unittest.TestCase):
         self.assertIn("one order after the other, 50 ms: 2 finished, 0 broken off halfway, 0 missed, 0 refused as too small, "
                       "result +10.0000 dollars", trader.summary()[3])
 
+    def test_an_offer_that_comes_right_back_is_not_taken_again(self):
+        trader, loops = PaperTrader(0), [(-math.log(1.01), PATH)]
+        for now in (0, 0.004, 0.5):      # opens three times within a second
+            trader.look(now, loops, market())
+            trader.look(now + 0.001, [], market())
+        self.assertEqual(len(trader.opened), 1)
+        trader.look(0.9, loops, market())
+        trader.look(1.0, loops, market())   # still open, and now a second has passed
+        self.assertEqual(len(trader.opened), 2)
+
     def test_most_dollars_beats_most_percent(self):
         prices = market()
         for name, size in (("ETH", 0.01), ("LTC", 50)):
