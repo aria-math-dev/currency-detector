@@ -14,7 +14,7 @@ Finds loops of currency trades that end with more money than they started with, 
 
 None of them needs an account or a key.
 
-**Result:** the gaps are real, but you cannot collect them from here. In five minutes of live Binance prices at a 0.01% fee, 362 gaps promised at least one cent each, $12.75 together. Pretend trades with no delay collected $12.64. With 10 ms per order they lost $4.00, because the price was often gone halfway around. At a fee of 0.02% there were no loops at all, and an ordinary Binance account pays 0.1%.
+**Result:** the gaps are real, but you cannot collect them from here. In ten minutes of live Binance prices at a 0.01% fee, 214 gaps promised at least one cent each, $5.84 together. Pretend trades with no delay collected $5.81. With 10 ms per order they lost $2.18, because the price was often gone halfway around. No loop in that time would have survived a fee of 0.04% per trade, and an ordinary Binance account pays 0.1%. So the screen shows both: what a loop earns before fees, and what the same loop loses after them.
 
 **C++** does the searching: about 0.2 microseconds from a new price to the best loop of up to 4 trades that uses it, and about 40 for the best loops of any length. **Python** downloads prices, draws the screen and studies the results, using only its standard library. No JavaScript.
 
@@ -82,31 +82,25 @@ Five minutes of live Binance prices, 25 December 2026, 07:53 to 07:58 UTC: 514,6
 | 0.01% | 50.8% of scans | 42.8% of the time |
 | 0.02% or more | 0% of scans | |
 
-**Could you have taken the money?** Each gap that promised at least one cent was traded on paper, with at most $1,000, choosing the loop with the most dollars and not the highest percentage:
+**Could you have taken the money?** Each gap that promised at least one cent was traded on paper, with at most $1,000, choosing the loop with the most dollars and not the highest percentage. Results in dollars, all on 25 December 2026:
 
-| Time per order | Finished | Broken off halfway | First price already gone | Refused as too small | Total |
-|---|---|---|---|---|---|
-| 0 ms | 360 | 2 | 0 | 0 | +$12.64 |
-| 10 ms | 145 | 210 | 6 | 1 | −$4.00 |
-| 50 ms | 61 | 281 | 20 | 0 | −$12.50 |
-| 200 ms | 20 | 314 | 24 | 0 | −$21.69 |
+| Start, UTC | Minutes | Gaps | Orders | 0 ms | 10 ms | 50 ms | 200 ms |
+|---|---|---|---|---|---|---|---|
+| 10:17 | 5 | 43 | one after the other | +0.89 | −0.59 | −1.05 | −2.31 |
+| | | | all at once | +0.89 | −2.29 | −3.62 | −4.49 |
+| 10:17 | 10 | 214 | one after the other | +5.81 | −2.18 | −5.47 | −7.40 |
+| | | | all at once | +5.84 | −7.27 | −14.02 | −18.96 |
 
-Six runs of five minutes, all that day. The market changes a lot, the answer does not:
+The two runs came from different machines and partly overlap. Sending all orders at once is faster, but it loses more: when one price is gone, the other trades have already been made.
 
-| Start, UTC | A loop pays at 0.01% | Gaps of a cent or more | 0 ms | 10 ms | 50 ms | 200 ms |
-|---|---|---|---|---|---|---|
-| 07:35 | 10.5% of the time | 37 | +$0.87 | −$0.22 | −$0.44 | −$0.55 |
-| 07:44 | 8.3% of the time | 27 | +$0.86 | −$0.46 | −$0.77 | −$1.33 |
-| 07:53 | 42.8% of the time | 362 | +$12.64 | −$4.00 | −$12.50 | −$21.69 |
-| 08:20 | 18.6% of the time | 23 | +$0.54 | −$1.46 | −$1.76 | −$1.98 |
-| 08:30 | | 193 | +$4.37 | −$0.94 | −$3.80 | −$5.56 |
-| 09:41 | 40.9% of the time | 391 | +$9.97 | −$7.65 | −$14.61 | −$18.71 |
+Earlier runs that day had the same signs. Their amounts are left out, because the pretend trader then sold stuck coins by the first way it found, and lost more than it had to. Now it takes the cheapest one.
 
 How a pretend trade works:
 
-- Each order waits for the one before it, because it needs what that one brought in.
+- One after the other: each order waits for the one before it, because it needs what that one brought in.
+- All at once: every order leaves together. That needs money waiting in every currency of the loop.
 - An order fills only at the price we saw or better, using the prices and sizes that were really there when it arrived. So if somebody else was faster, we notice.
-- If a price is gone halfway, we sell what we are holding at the price of that moment and take the loss.
+- If a price is gone halfway, we sell what we are holding the cheapest way there is at that moment, and take the loss.
 - Binance's own order minimums and size steps apply.
 - `watch` first measures how long an order from your computer needs, and trades with that delay too.
 
@@ -114,7 +108,7 @@ How a pretend trade works:
 
 **The other two markets**, recorded at 08:35 UTC. Forex: no loop paid even without a fee, because the banks' spreads are wider than any gap. Rupee: a loop always paid before fees, but none survived a fee above 0.18% per trade, and CoinDCX charges 0.59% on rupee pairs.
 
-Half an hour is a check, not a study. A job on GitHub takes a five-minute sample every hour until 1 January 2027 and keeps the result on the **[evidence branch](https://github.com/aria-math-dev/currency-arbitrage-detector/tree/evidence)**. It also tests whether better trading rules would help, choosing them on one half of the gaps and judging them on the other.
+A few minutes are a check, not a study. A job on GitHub takes a ten-minute sample every hour until 1 January 2027 and keeps the result on the **[evidence branch](https://github.com/aria-math-dev/currency-arbitrage-detector/tree/evidence)**. It also tests whether better trading rules would help, choosing them on one half of the gaps and judging them on the other.
 
 ## Low latency engine
 
@@ -143,7 +137,7 @@ The first row is the best case: prices arrive back to back, so everything is sti
 
 ## Putting it on the internet
 
-By default only your own computer can connect. To let others in, set a password in the environment variable `ARBITRAGE_PASSWORD` and add `--host 0.0.0.0`. Without a password it refuses to start. The password travels unprotected over plain HTTP, so put it behind a server that adds HTTPS.
+By default only your own computer can connect. To let others in, set a password in the environment variable `ARBITRAGE_PASSWORD` and add `--host 0.0.0.0`. Without a password it refuses to start. The password travels unprotected over plain HTTP, so also give it your own certificate: `--certificate cert.pem --key key.pem`. Then it speaks HTTPS.
 
 Everybody who looks at the same market and fee gets the same drawing. With 400 visitors at once, the server drew each update only once and nobody was turned away. Up to 500 can connect.
 
@@ -154,7 +148,7 @@ Everybody who looks at the same market and fee gets the same drawing. With 400 v
 | `GET /arbitrage?source=all&fee=0.001` | best loops |
 | `POST /arbitrage` | best loops in your own quotes: `{"fee": 0, "quotes": [{"base", "quote", "bid", "ask"}]}` |
 | `GET /rates?source=forex` | the quotes in use |
-| `GET /health` | status |
+| `GET /health` | status: how long it runs, how many visitors, whether prices are coming in |
 
 Bad input returns 400. If Binance cannot be reached, 502.
 

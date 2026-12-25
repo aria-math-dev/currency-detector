@@ -4,7 +4,7 @@ import math
 from html import escape
 
 from arbitrage.detector import reprice
-from arbitrage.formats import MOMENTS, STEPS, colour, day_change, number, percent, price_turns, signed, turns
+from arbitrage.formats import MOMENTS, STEPS, colour, day_change, fee_words, number, percent, price_turns, signed, turns
 from arbitrage.graph import build_edges
 from arbitrage.paper import dollars
 from arbitrage.study import length_of, lifetime_text
@@ -50,7 +50,7 @@ def draw_line(prices, shown=None):
     size = (high - low) or 1
     step = 48 / (shown - 1)
     points = " ".join(f"{step * i:.1f},{19 - 16 * (value - low) / size:.1f}" for i, value in enumerate(prices))
-    tone = colour(prices[-1] - prices[0])
+    tone = colour(prices[-1] - prices[0]) if high > low else "still"
     end = step * (len(prices) - 1)
     line = (f'<polygon points="0,22 {points} {end:.1f},22" fill="url(#fade-{tone})"/>'
             f'<polyline points="{points}" fill="none" stroke="var(--{tone})" stroke-width="1.4"/>')
@@ -165,10 +165,10 @@ def draw_tracks(track, pair, fee, film):
     """Three charts that move with every tick. track: (gain, gain after real fees, price) per tick, oldest first."""
     gains, real, prices = zip(*track)
     changes = [0.0] + [(now / before - 1) * 100 for before, now in zip(prices, prices[1:])]
-    title = "Best loop, before fees" if fee == 0 else f"Best loop, fee {number(fee * 100, 3)}%"
+    title = f"Best loop, {fee_words(fee)}"
     empty = 0 if film else max(0, STEPS - len(track))   # a live page starts empty and fills up from the right
     charts = ""
-    for name, values, digits in ((title, gains, 3), ("Best loop, after real fees", real, 3),
+    for name, values, digits in ((title, gains, 3), ("Best loop, real fees", real, 3),
                                  (f"{pair}, change per tick", changes, 3)):
         values = [0.0] * empty + list(values)
         if film:
@@ -217,17 +217,21 @@ def draw_money(value):
     return f'<span class="{colour(value)}">{MINUS if value < 0 else "+"}${cash(abs(value))}</span>'
 
 
+def draw_gain(gain, money):
+    """In dollars for what fits in, or for each $1,000 if the market does not say how much fits."""
+    return draw_money(money[1]) if money else f"{draw_money(gain * 10)} per $1,000"
+
+
 def status_numbers(answer, quotes, fee):
-    title = "Best Loop" if fee > 0 else "Before fees"
     if not answer.ranked:
-        numbers = [(title, "none")]
+        numbers = [("Best loop", "none")]
     else:
         best = answer.ranked[0]
         numbers = []
-        for name, gain in ((title, best["profit_percent"]), ("After real fees", best["real_percent"])):
+        for fees, gain in ((fee_words(fee), best["profit_percent"]), ("real fees", best["real_percent"])):
             money = in_dollars(best, gain, quotes)
-            numbers.append((name, f'<span class="{colour(gain)}">{percent(gain, 3)}</span>'
-                                  + (f" ({draw_money(money[1])})" if money else "")))
+            numbers.append((f"{'Profit' if gain > 0 else 'Loss'}, {fees}",
+                            f'<span class="{colour(gain)}">{percent(gain, 3)}</span> ({draw_gain(gain, money)})'))
         if money:
             numbers.append(("Most In", f"${cash(money[0])}"))
     numbers.append(("Break-even", number(answer.limit * 100, 3) + "%"))
@@ -241,7 +245,7 @@ def draw_loop_rows(loops, quotes):
         now, real = (in_dollars(loop, loop[name], quotes) for name in ("profit_percent", "real_percent"))
         for name, money in (("profit_percent", now), ("real_percent", real)):
             gain = loop[name]
-            rows += f'<td class="{colour(gain)}">{percent(gain)}' + (f" ({draw_money(money[1])})" if money else "")
+            rows += f'<td class="{colour(gain)}">{percent(gain)} ({draw_gain(gain, money)})'
         rows += f"<td>{'$' + cash(now[0]) if now else 'not known'}"
     return rows
 

@@ -51,7 +51,7 @@ STYLE = (STYLE.replace("PLAY", f"{TICK * MOMENTS:g}").replace("TICK", f"{TICK:g}
 FADES = ('<svg width="0" height="0" style="position:absolute" aria-hidden="true">'
          + "".join(f'<linearGradient id="fade-{tone}" x2="0" y2="1"><stop stop-color="var(--{tone})" stop-opacity=".55"/>'
                    f'<stop offset="1" stop-color="var(--{tone})" stop-opacity=".05"/></linearGradient>'
-                   for tone in ("up", "down")) + "</svg>")
+                   for tone in ("up", "down", "still")) + "</svg>")
 
 
 class Answer:

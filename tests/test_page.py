@@ -76,14 +76,14 @@ class PageTests(unittest.TestCase):
         self.assertNotIn("--tone:var(--up)", loss)
         self.assertIn("0 of 8 pay at the chosen fee, none after real fees", loss)
         self.assertIn("8 of 8" if "8 of 8" in gain else "3 of 8", gain)
-        self.assertRegex(gain, r'<dt>After real fees</dt><dd><span class="down">\u2212\d')   # a loss is never hidden
+        self.assertRegex(gain, r'<dt>Loss, real fees</dt><dd><span class="down">\u2212\d')   # a loss is never hidden
 
     def test_a_quiet_market_shows_its_loss(self):
         # Tick 14 is between two gaps: nothing pays, even without a fee.
         quotes = make_forex(14)
         self.assertEqual(find_arbitrage(build_edges(quotes)), [])
         screen = finished_page("all", [quotes], 0)
-        self.assertIn('<dt>Before fees</dt><dd><span class="down">', screen)
+        self.assertIn('<dt>Loss, no fee</dt><dd><span class="down">', screen)
         self.assertIn("--tone:var(--down)", screen)
 
     def test_no_loop_at_all(self):
@@ -111,7 +111,7 @@ class PageTests(unittest.TestCase):
         quotes = load_file("snapshot")
         best = find_arbitrage(build_edges(quotes))[0]
         self.assertIn("USDT", best["path"])
-        self.assertRegex(view(quotes, 0), r'<dt>Before fees</dt><dd><span class="up">\+\d+\.\d+%</span> \(<span class="up">\+\$0\.\d+')
+        self.assertRegex(view(quotes, 0), r'<dt>Profit, no fee</dt><dd><span class="up">\+\d+\.\d+%</span> \(<span class="up">\+\$0\.\d+')
 
     def test_recording_survives_packing(self):
         ticks = [make_forex(0)] * STEPS + [make_forex(moment) for moment in range(MOMENTS)]
@@ -210,7 +210,7 @@ class PageTests(unittest.TestCase):
         charts = screen.split('id="charts0"')[1].split('id="desk0"')[0]
         self.assertEqual(charts.count('class="strip"'), 3)
         self.assertEqual(charts.count("<i "), 3 * (STEPS + MOMENTS - 1))
-        after = charts.split("after real fees")[1].split("</section>")[0]
+        after = charts.split("Best loop, real fees")[1].split("</section>")[0]
         self.assertIn("var(--bar-down)", after)
 
     def test_text_is_escaped(self):

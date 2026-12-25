@@ -1,12 +1,9 @@
 name: Record real prices
 
-# Records five minutes of real prices and puts them on the public page, with the tests as a check.
+# Records five minutes of real prices and puts them on the public page.
 # Start it by hand: Actions > Record real prices > Run workflow.
 on:
   workflow_dispatch:
-  push:
-    branches: [industry]
-    paths: [.github/workflows/record.yml]
 
 permissions:
   contents: write

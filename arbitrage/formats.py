@@ -27,6 +27,10 @@ def fee_name(fee):
     return number(fee * 100, 3) + "%"
 
 
+def fee_words(fee):
+    return "no fee" if fee == 0 else f"{fee_name(fee)} fee"
+
+
 def colour(value):
     if value > 0:
         return "up"

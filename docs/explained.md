@@ -71,6 +71,8 @@ One new price can only change loops that use it. So the engine lists all loops o
 
 A pretend trade sends one order after the other. Each arrives late, and only fills at the price we saw or better. If a price is gone halfway, we hold a currency we never wanted and sell it at a loss.
 
+A second pretend trader sends all orders at once. That is faster, but it needs money waiting in every currency, and when one price is gone the other trades have already been made. In our runs it lost more.
+
 `risk.py` stops an account that lost too much, lost too often in a row, or when somebody creates a file named `STOP`.
 
 **The result:** without delay it earns. With 10 milliseconds per order it loses.

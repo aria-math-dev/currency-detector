@@ -7,9 +7,6 @@ on:
   schedule:
     - cron: "23 * * * *"
   workflow_dispatch:
-  push:
-    branches: [industry]
-    paths: [.github/workflows/evidence.yml]
 
 env:
   LAST_DAY: "2027-01-02"
