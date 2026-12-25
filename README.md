@@ -12,6 +12,8 @@ Finds loops of currency trades that end with more money than they started with, 
 
 ## Run
 
+On Windows, double-click `start.bat`. Or use the commands:
+
 ```
 python main.py build                         # optional: compile the C++ engine (needs g++)
 python main.py serve                         # trading screen and REST API on http://127.0.0.1:8000

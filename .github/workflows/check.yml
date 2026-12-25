@@ -20,6 +20,12 @@ jobs:
       - uses: actions/checkout@v4
       - run: python main.py build
       - run: python -m unittest
+      - name: Double-click start.bat and see if the screen answers
+        run: |
+          Start-Process cmd -ArgumentList '/c', 'start.bat'
+          Start-Sleep 30
+          $page = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8000
+          if ($page.Content -notmatch 'SIMULATED RATE FEED') { exit 1 }
 
   # Uses real Binance prices, so it can fail when Binance is unreachable.
   live-prices:
