@@ -8,7 +8,7 @@ Finds loops of currency trades that end with more money than they started with, 
 
 **Result:** the gaps are real, but you cannot collect them from here. In five minutes of live Binance prices at a 0.01% fee, 37 gaps promised at least one cent each, $0.89 together. Pretend trades with no delay collected $0.87. With 10 ms per order they lost $0.22, because the price was often gone halfway around. At a fee of 0.02% there were no loops at all, and an ordinary Binance account pays 0.1%.
 
-**C++** does the searching: about 0.2 microseconds from a new price to the best loop of up to 4 trades that uses it, and about 9 for the best loops of any length. **Python** downloads prices, draws the screen and studies the results, using only its standard library. No JavaScript.
+**C++** does the searching: about 0.2 microseconds from a new price to the best loop of up to 4 trades that uses it, and 9 to 64 for the best loops of any length, depending on how wild the market is. **Python** downloads prices, draws the screen and studies the results, using only its standard library. No JavaScript.
 
 ## Run
 
@@ -80,6 +80,8 @@ This changes a lot with the hour: 45 minutes earlier it was 70% of the time at t
 | 50 ms | 14 | 18 | 5 | −$0.44 |
 | 200 ms | 6 | 22 | 9 | −$0.55 |
 
+A second run ten minutes later said the same over 27 gaps: +$0.86 with no delay, −$0.46 at 10 ms, −$0.77 at 50 ms, −$1.33 at 200 ms.
+
 How a pretend trade works:
 
 - Each order waits for the one before it, because it needs what that one brought in.
@@ -87,7 +89,7 @@ How a pretend trade works:
 - If a price is gone halfway, we sell what we are holding at the price of that moment and take the loss.
 - Binance's own order minimums and size steps apply.
 
-Five minutes is a check, not a study. `log` and `study` exist to measure a week.
+Ten minutes is a check, not a study. `log` and `study` exist to measure a week.
 
 ## Low latency engine
 
@@ -102,7 +104,7 @@ A new price can only change loops that use that trade. So `cpp/engine.h` lists e
 | Search: best loops of any length | 9,034 | 53,820 | 72,377 |
 | Bellman-Ford: does any loop exist | 581 | 981 | 1,622 |
 
-The first row is the best case: prices arrive back to back, so everything is still in the cache. Real prices come milliseconds apart, so the second row is closer to the truth. Neither includes the network. In the running app, with Python around it, the first answer takes 4.1 microseconds and the full one 28.8 (medians). The clock itself takes about 20 ns.
+The search depends on the market: in the second run its median was 63,849. The first row is the best case: prices arrive back to back, so everything is still in the cache. Real prices come milliseconds apart, so the second row is closer to the truth. Neither includes the network. In the running app, with Python around it, the first answer takes 4.1 microseconds and the full one 28.8 (medians). The clock itself takes about 20 ns.
 
 `python benchmark.py` measures the same on made-up prices. `watch --prices logs/prices.txt` followed by `python benchmark.py logs/prices.txt` does it on real ones.
 
@@ -110,7 +112,7 @@ The first row is the best case: prices arrive back to back, so everything is sti
 
 `arbitrage/stream.py` keeps one WebSocket open to Binance, which pushes every price change for all 97 pairs. It is a small client written with the standard library, and it reconnects by itself. The live screen reads from it and redraws every second.
 
-`python main.py watch` gives each price straight to the engine and times how long loops stay open, in milliseconds. A gap only counts towards the length statistics if it was seen from start to finish. It also trades each gap on paper, as described above. It searches loops of any length after every price, with a limit of 20,000 steps so that it never falls behind; in the run above, that always covered loops of up to 7 trades.
+`python main.py watch` gives each price straight to the engine and times how long loops stay open, in milliseconds. A gap only counts towards the length statistics if it was seen from start to finish. It also trades each gap on paper, as described above. It searches loops of any length after every price, with a limit of 20,000 steps so that it never falls behind; in the two runs above, that always covered loops of up to 7 and up to 5 trades, and usually longer ones too.
 
 **Checked by:** trying every possible loop on 650 random markets, C++ against Python on 800, a market of 70 currencies that all trade with each other, 400 single prices, and two visitors with different fees at the same time. Every push also runs a live test against Binance.
 
