@@ -6,9 +6,9 @@
 
 Finds loops of currency trades that end with more money than they started with, after the spread, fees and order size. It uses Bellman-Ford negative cycle detection.
 
-**Result:** the loops are real, the money is not. In five minutes of live Binance prices at a 0.01% fee, 141 gaps opened. Pretend trades sent the instant a gap opened made $0.52 in total. Sent 50 ms later, the same trades lost $0.11. At a fee of 0.02% there were no loops at all.
+**Result:** the gaps are real, but you cannot collect them from here. In five minutes of live Binance prices at a 0.01% fee, 37 gaps promised at least one cent each, $0.89 together. Pretend trades with no delay collected $0.87. With 10 ms per order they lost $0.22, because the price was often gone halfway around. At a fee of 0.02% there were no loops at all, and an ordinary Binance account pays 0.1%.
 
-**C++** does the searching: about 0.2 microseconds from a new price to the best loop that uses it. **Python** downloads prices, draws the screen and studies the results, using only its standard library. No JavaScript.
+**C++** does the searching: about 0.2 microseconds from a new price to the best loop of up to 4 trades that uses it, and about 9 for the best loops of any length. **Python** downloads prices, draws the screen and studies the results, using only its standard library. No JavaScript.
 
 ## Run
 
@@ -34,57 +34,75 @@ python -m unittest                           # tests
 2. A loop pays when its rates multiply to more than 1.
 3. Give each edge the weight `-log(rate)`. Multiplying becomes adding, so a loop pays when its weights add up to **less than 0**: a negative cycle. Dijkstra cannot find these, because it assumes no negative weights.
 4. Bellman-Ford improves distances pass by pass and remembers which edge last improved each node. After each pass, those links are followed backwards. If they return to a node already on the walk, that is a negative cycle.
-5. Bellman-Ford stops at the first loop it meets, which is rarely the best. So a second search ranks every loop of up to 4 trades.
+5. Bellman-Ford stops at the first loop it meets, which is rarely the best. So a second search finds the best ones, of any length.
 
-**Why both?** They answer different questions. Bellman-Ford says whether a loop of *any* length pays, without listing loops. The ranking says which one is best, but the list grows too fast beyond 4 trades. The screen shows both answers. If only a loop of 5 or more trades pays, Bellman-Ford is the one that finds it.
+**The second search.** Trying every loop is hopeless: 17 currencies already allow trillions. Two facts make it quick, and it still never misses one:
 
-Detection takes `O(V * E)` at worst, but stops at the first pass that finds a cycle or changes nothing.
+- Compare each rate with the middle price. That changes no loop's total, and leaves about half a spread plus the fee as the cost of a trade.
+- Going around a loop, there is always a place to start from which the running total never gets above its fair share of the final total. So a path that is already above that share can be dropped.
+
+It first tries short loops, then longer ones. In a very wild market it can run out of steps. Then the screen says up to which length it is complete, and Bellman-Ford still says whether anything pays.
+
+**Break-even fee.** The highest fee any loop could survive follows from the lowest average weight per trade, which Karp's algorithm finds for loops of every length.
+
+Bellman-Ford takes `O(V * E)` at worst, but stops at the first pass that finds a cycle or changes nothing.
 
 **Order size.** If a trade accepts at most `C`, and 1 starting unit has grown to `m` by then, you can start with at most `C / m`. The smallest limit in the loop decides.
 
 | Read first | What it does |
 |---|---|
 | `arbitrage/graph.py` | quotes to edges |
-| `arbitrage/detector.py` | finds and ranks loops |
+| `arbitrage/detector.py` | Bellman-Ford |
+| `arbitrage/search.py` | the best loops of any length (`cpp/search.h` is the same in C++) |
 | `cpp/engine.h` | the low latency engine |
-| `arbitrage/paper.py` | pretend trades with delay, order minimums and rounding |
+| `arbitrage/paper.py` | pretend trades, one order at a time |
 
 ## Results
 
-Five minutes of live Binance prices, 25 December 2026, 06:50 to 06:55 UTC: 132,982 prices, 97 pairs.
+Five minutes of live Binance prices, 25 December 2026, 07:35 to 07:40 UTC: 232,578 prices, 97 pairs.
 
-**Does a loop pay?** Two measurements ran at the same time, so they should agree, and they nearly do:
+**Does a loop pay?** Two measurements ran at the same time, so they should agree, and they do:
 
 | Fee per trade | Recorded every 5 seconds (61 scans) | Every single price |
 |---|---|---|
 | 0% | 100% of scans | |
-| 0.01% | 72.1% of scans | 70.2% of the time |
+| 0.01% | 9.8% of scans | 10.5% of the time |
 | 0.02% or more | 0% of scans | |
 
-**Could you have taken the money?** At a 0.01% fee, each of 140 gaps was traded on paper with up to $1,000, limited by the sizes on offer:
+This changes a lot with the hour: 45 minutes earlier it was 70% of the time at the same fee.
 
-| Trades sent after | Refused as too small | Made money | Total |
-|---|---|---|---|
-| 0 ms | 12 | 128 | +$0.52 |
-| 50 ms | 14 | 91 | −$0.11 |
-| 200 ms | 17 | 69 | −$0.19 |
-| 1 second | 17 | 52 | −$0.47 |
+**Could you have taken the money?** Each gap that promised at least one cent was traded on paper, with at most $1,000, choosing the loop with the most dollars and not the highest percentage:
 
-The median gap closed after 103 ms. A second run ten minutes later said the same: +$0.46 at once, −$0.16 after 50 ms, over 111 gaps. That is ten minutes of one day, so it is a check, not a study: another run of two minutes that morning had a loop paying 95.6% of the time. `log` and `study` exist to measure a week.
+| Time per order | Finished | Broken off halfway | First price already gone | Total |
+|---|---|---|---|---|
+| 0 ms | 37 | 0 | 0 | +$0.87 |
+| 10 ms | 20 | 15 | 2 | −$0.22 |
+| 50 ms | 14 | 18 | 5 | −$0.44 |
+| 200 ms | 6 | 22 | 9 | −$0.55 |
+
+How a pretend trade works:
+
+- Each order waits for the one before it, because it needs what that one brought in.
+- An order fills only at the price we saw or better, using the prices and sizes that were really there when it arrived. So if somebody else was faster, we notice.
+- If a price is gone halfway, we sell what we are holding at the price of that moment and take the loss.
+- Binance's own order minimums and size steps apply.
+
+Five minutes is a check, not a study. `log` and `study` exist to measure a week.
 
 ## Low latency engine
 
 A new price can only change loops that use that trade. So `cpp/engine.h` lists every loop of up to 4 trades once, and after each price adds up only the loops that use it. The other trades of those loops sit side by side in memory, so it reads straight through. That part allocates no memory, takes no locks and makes no system calls.
 
-265,964 rates from the live run above, replayed on a GitHub Actions machine (17 currencies, 4,703 loops):
+465,156 rates from the live run above, replayed on a GitHub Actions machine (17 currencies, 4,703 loops):
 
 | Nanoseconds per price | Median | 99% | 99.9% |
 |---|---|---|---|
-| Engine: best loop that uses this price | 180 | 220 | 240 |
-| Engine, after other work has filled the processor's caches | 600 | 978 | 2,713 |
-| Bellman-Ford in C++, back to back: does any loop exist | 576 | 1,055 | 2,745 |
+| Engine: best loop of up to 4 trades that uses this price | 120 | 141 | 230 |
+| Engine, after other work has filled the processor's caches | 240 | 711 | 1,052 |
+| Search: best loops of any length | 9,034 | 53,820 | 72,377 |
+| Bellman-Ford: does any loop exist | 581 | 981 | 1,622 |
 
-The first row is the best case: prices arrive back to back, so everything is still in the cache. Real prices come milliseconds apart, so the second row is closer to the truth. Neither includes the network. In the running app, with Python around it, a price takes 9.1 microseconds (median). The clock itself takes about 22 ns.
+The first row is the best case: prices arrive back to back, so everything is still in the cache. Real prices come milliseconds apart, so the second row is closer to the truth. Neither includes the network. In the running app, with Python around it, the first answer takes 4.1 microseconds and the full one 28.8 (medians). The clock itself takes about 20 ns.
 
 `python benchmark.py` measures the same on made-up prices. `watch --prices logs/prices.txt` followed by `python benchmark.py logs/prices.txt` does it on real ones.
 
@@ -92,9 +110,9 @@ The first row is the best case: prices arrive back to back, so everything is sti
 
 `arbitrage/stream.py` keeps one WebSocket open to Binance, which pushes every price change for all 97 pairs. It is a small client written with the standard library, and it reconnects by itself. The live screen reads from it and redraws every second.
 
-`python main.py watch` gives each price straight to the engine and times how long loops stay open, in milliseconds. A gap only counts towards the length statistics if it was seen from start to finish. It also pretends to trade each new gap after 0, 50, 200 and 1,000 ms, using Binance's own order minimums and size steps.
+`python main.py watch` gives each price straight to the engine and times how long loops stay open, in milliseconds. A gap only counts towards the length statistics if it was seen from start to finish. It also trades each gap on paper, as described above. It searches loops of any length after every price, with a limit of 20,000 steps so that it never falls behind; in the run above, that always covered loops of up to 7 trades.
 
-**Checked by:** brute force on 500 random markets for Python, Bellman-Ford in C++ against Python on 500, and the engine against Python on 300 markets and 400 single prices, and two visitors with different fees at the same time. Every push also runs a live test against Binance.
+**Checked by:** trying every possible loop on 650 random markets, C++ against Python on 800, a market of 70 currencies that all trade with each other, 400 single prices, and two visitors with different fees at the same time. Every push also runs a live test against Binance.
 
 ## REST API
 
@@ -111,6 +129,6 @@ Bad input returns 400. If Binance cannot be reached, 502.
 
 - The demo opens on simulated forex, including the rupee, with planted loops and pretend money. It starts from real European Central Bank rates of 24 December 2026; every price after that is made up. Binance has no USD/INR pair, so INR appears only there. Real prices need `python main.py serve`.
 - Prices of different pairs arrive at slightly different moments, and Binance sends no timestamp with them. So some very short gaps may never have existed. The delayed pretend trades are the check on that.
-- Pretend trades assume all trades of a loop fill at the best price, at the same moment, and that nobody else wants them. Real results would be worse.
-- Ranking stops at 4 trades, and at 5 million loops. Beyond that, only Bellman-Ford answers.
+- Pretend trades use real prices and sizes, but only a real order can show who is first when two arrive together.
+- The low latency engine covers loops of up to 4 trades. Longer ones come from the slower search.
 - It detects. It does not trade.
