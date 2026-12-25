@@ -24,8 +24,8 @@ jobs:
         run: |
           Start-Process cmd -ArgumentList '/c', 'start.bat'
           Start-Sleep 30
-          $page = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8000
-          if ($page.Content -notmatch 'SIMULATED RATE FEED') { exit 1 }
+          $page = Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:8000/?source=binance&pause=1"
+          if ($page.Content -notmatch 'LIVE BINANCE RATES') { exit 1 }
 
   # Uses real Binance prices, so it can fail when Binance is unreachable.
   live-prices:
@@ -38,12 +38,20 @@ jobs:
           set -o pipefail
           python3 main.py scan --source binance --fee 0 --depth | tee scan.txt
           echo "::notice title=Live scan::$(tr '\n' ';' < scan.txt)"
+          for source in forex india; do
+            python3 main.py scan --source $source --fee 0 | tee $source.txt
+            echo "::notice title=Live $source::$(tr '\n' ';' < $source.txt)"
+          done
       - name: Open the live trading screen
         run: |
           python3 main.py serve &
           sleep 2
           curl --fail --silent --show-error -o screen.html "http://127.0.0.1:8000/?source=binance&pause=1"
-          grep -q "LIVE RATE FEED" screen.html
+          grep -q "LIVE BINANCE RATES" screen.html
+          for source in forex india; do
+            curl --fail --silent --show-error -o $source.html "http://127.0.0.1:8000/?source=$source&pause=1"
+            grep -o "LIVE [A-Z]* RATES[^<]*" $source.html | head -1
+          done
           # The moving page never ends, so stop it after 20 seconds and look for a third update.
           curl --silent --max-time 20 -o stream.html "http://127.0.0.1:8000/?source=binance" || true
           grep -q 'id="view2"' stream.html

@@ -1,6 +1,7 @@
-"""python main.py scan [--source sample|snapshot|binance] [--fee 0.001] [--depth]
+"""python main.py scan [--source binance|forex|india] [--fee 0.001] [--depth]
 python main.py build
 python main.py serve [--host 127.0.0.1] [--port 8000]
+python main.py record [--minutes 5]
 python main.py page
 python main.py watch [--fee 0.0002] [--minutes 5] [--budget 1000] [--least 0.01]
                      [--file logs/gaps.csv] [--prices logs/prices.txt]
@@ -18,6 +19,7 @@ from arbitrage.logger import log_prices
 from arbitrage.page import saved_page
 from arbitrage.paper import BUDGET, LEAST, fetch_rules
 from arbitrage.rates import SOURCES, RatesUnavailable, fetch_binance, get_quotes
+from arbitrage.record import record
 from arbitrage.stream import PriceStream
 from arbitrage.study import length_of, lifetime_text, read_log, save_study, study
 from arbitrage.watch import watch
@@ -32,7 +34,7 @@ def main():
     parser = argparse.ArgumentParser(description="Currency arbitrage detector")
     commands = parser.add_subparsers(dest="command", required=True)
     scan_command = commands.add_parser("scan", help="scan once and print loops")
-    scan_command.add_argument("--source", choices=SOURCES, default="sample")
+    scan_command.add_argument("--source", choices=SOURCES, default="binance")
     scan_command.add_argument("--fee", type=float, default=DEFAULT_FEE)
     scan_command.add_argument("--depth", action="store_true",
                               help="use several price levels (Binance only)")
@@ -40,7 +42,9 @@ def main():
     serve_command.add_argument("--host", default="127.0.0.1")
     serve_command.add_argument("--port", type=int, default=8000)
     commands.add_parser("build", help="compile the C++ engine (needs g++)")
-    commands.add_parser("page", help="write docs/index.html from the saved prices")
+    commands.add_parser("page", help="write docs/index.html from the recording")
+    record_command = commands.add_parser("record", help="record real prices for the page (needs build)")
+    record_command.add_argument("--minutes", type=float, default=5)
     watch_command = commands.add_parser("watch", help="time every gap, price by price (needs build)")
     watch_command.add_argument("--fee", type=float, default=0.0002)
     watch_command.add_argument("--minutes", type=float, default=5)
@@ -80,9 +84,20 @@ def main():
         print("Wrote docs/index.html")
         return
 
+    if options.command in ("watch", "record") and engine.library is None:
+        sys.exit("Error: this needs the C++ engine. Run: python main.py build")
+
+    if options.command == "record":
+        try:
+            watcher = record(options.minutes * 60)
+        except (ValueError, RatesUnavailable) as error:
+            sys.exit(f"Error: {error}")
+        write_page()
+        print("\n".join(watcher.summary([])))
+        print("Wrote data/recording.json and docs/index.html")
+        return
+
     if options.command == "watch":
-        if engine.library is None:
-            sys.exit("Error: this needs the C++ engine. Run: python main.py build")
         try:
             print("Watching every price. Ctrl+C stops early.")
             rules = fetch_rules(fetch_binance())

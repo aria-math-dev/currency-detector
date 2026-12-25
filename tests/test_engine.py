@@ -9,7 +9,7 @@ from unittest.mock import patch
 from arbitrage import engine
 from arbitrage.graph import build_edges
 from arbitrage.rates import load_file
-from arbitrage.simulate import make_forex
+from tests.made_up import make_forex
 from tests.test_detector import q
 
 
@@ -86,7 +86,7 @@ class EngineTests(unittest.TestCase):
         self.assertGreater(lengths.count(0), 10)
         self.assertGreater(sum(length > 4 for length in lengths), 10)
 
-    def test_same_answers_on_the_saved_and_simulated_markets(self):
+    def test_same_answers_on_the_saved_and_made_up_markets(self):
         for name in ("sample", "snapshot"):
             self.same(build_edges(load_file(name)))
         for moment in range(0, 40, 5):

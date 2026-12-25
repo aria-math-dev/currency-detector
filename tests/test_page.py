@@ -2,15 +2,16 @@ import copy
 import os
 import unittest
 from html.parser import HTMLParser
+from unittest.mock import patch
 
-from arbitrage import page as page_module
 from arbitrage.engine import find_arbitrage
 from arbitrage.graph import build_edges
 from arbitrage.circle import choose_names
 from arbitrage.formats import day_change, number, price, turns
-from arbitrage.page import draw_view, error_page, get_moments, live_page, live_update, saved_page
-from arbitrage.rates import SOURCES, get_quotes, load_file
-from arbitrage.simulate import MOMENTS, STEPS, make_forex
+from arbitrage.page import draw_view, error_page, finished_page, get_moments, live_update, saved_page
+from arbitrage.rates import load_file
+from arbitrage.record import RECORDING, pack, unpack
+from tests.made_up import MOMENTS, STEPS, make_forex, make_recording
 
 PAGE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "index.html")
 
@@ -26,14 +27,34 @@ class Ids(HTMLParser):
                 self.ids.append(value)
 
 
+def make_recording_quotes():
+    return [dict(quote, time=1798183800) for quote in make_forex(0)]
+
+
 def view(quotes, fee):
-    return draw_view("snapshot", [quotes], fee, 0, "", "")[0]
+    return draw_view("binance", [quotes], fee, 0, "", "")[0]
 
 
-class PageTests(unittest.TestCase):
+@unittest.skipIf(not os.path.exists(RECORDING), "nothing has been recorded yet")
+class SavedPageTests(unittest.TestCase):
     def test_saved_file_is_up_to_date(self):
         with open(PAGE, encoding="utf-8") as file:
             self.assertEqual(file.read(), saved_page(), "run: python main.py page")
+
+    def test_the_recording_is_real_and_complete(self):
+        for source, pairs in (("recorded", 60), ("recorded-forex", 8), ("recorded-india", 15)):
+            moments = get_moments(source)
+            self.assertEqual(len(moments), MOMENTS)
+            self.assertGreaterEqual(len(moments[0]), pairs)
+            build_edges(moments[0])   # raises if a price makes no sense
+
+
+class PageTests(unittest.TestCase):
+    def setUp(self):
+        self.recording = make_recording()
+        patcher = patch("arbitrage.page.load_recording", lambda: self.recording)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_no_javascript_and_no_repeated_ids(self):
         page = saved_page()
@@ -60,8 +81,8 @@ class PageTests(unittest.TestCase):
         # Tick 14 is between two gaps: nothing pays, even without a fee.
         quotes = make_forex(14)
         self.assertEqual(find_arbitrage(build_edges(quotes)), [])
-        screen = live_page("forex", [quotes], 0)
-        self.assertIn('<dt>Loop Loss</dt><dd><span class="down">$', screen)
+        screen = finished_page("binance", [quotes], 0)
+        self.assertIn('<dt>Best Loop</dt><dd><span class="down">', screen)
         self.assertIn("--tone:var(--down)", screen)
 
     def test_no_loop_at_all(self):
@@ -77,27 +98,39 @@ class PageTests(unittest.TestCase):
         self.assertIn("every one loses money right now", view(quotes, 0.02))
         self.assertIn("no loop of any length pays", view(load_file("snapshot"), 0.001))
 
-    def test_loop_takes_the_first_seats(self):
-        seats, total = choose_names(load_file("snapshot"), ["EUR", "BTC", "LTC"])
-        self.assertEqual((len(seats), len(set(seats)), total), (9, 9, 12))
+    def test_every_currency_gets_a_seat_and_the_loop_sits_together(self):
+        seats = choose_names(load_file("snapshot"), ["EUR", "BTC", "LTC"])
+        self.assertEqual((len(seats), len(set(seats))), (12, 12))
         self.assertEqual(seats[:3], ["LTC", "EUR", "BTC"])
+        screen = view(load_file("snapshot"), 0)
+        for name in seats:
+            self.assertIn(f">{name}</text>", screen)
 
-    def test_simulated_market(self):
-        quotes = get_quotes("forex")
-        self.assertEqual(quotes, get_quotes("forex"))   # the same every time
-        loops = find_arbitrage(build_edges(quotes))
-        self.assertEqual(loops[0]["path"], ["USD", "EUR", "GBP", "NZD", "USD"])
-        self.assertEqual(find_arbitrage(build_edges(quotes, 0.001)), [])
-        screen = live_page("forex", [quotes], 0)
-        self.assertIn("SIMULATED RATE FEED", screen)
-        self.assertIn("volume trend", screen)
+    def test_profit_is_shown_in_dollars(self):
+        quotes = load_file("snapshot")
+        best = find_arbitrage(build_edges(quotes))[0]
+        self.assertIn("USDT", best["path"])
+        self.assertRegex(view(quotes, 0), r'<dt>Profit</dt><dd><span class="up">\$0\.\d+</span>')
 
-    def test_paper_equity_only_with_simulated_prices(self):
-        for source in ("snapshot", "sample"):
-            self.assertNotIn("Paper Equity", live_page(source, get_moments(source), 0))
+    def test_recording_survives_packing(self):
+        ticks = [make_forex(0)] * STEPS + [make_forex(moment) for moment in range(MOMENTS)]
+        ticks[3] = ticks[3][1:]   # a pair that is missing at one tick is left out
+        moments = unpack(pack(ticks))
+        self.assertEqual((len(moments), len(moments[0])), (MOMENTS, len(make_forex(0)) - 1))
+        for moment in (0, 17, MOMENTS - 1):
+            for ours, original in zip(moments[moment], make_forex(moment)[1:]):
+                for key in ("base", "quote", "bid", "ask", "bid_size", "ask_size"):
+                    self.assertEqual(ours[key], original[key])
+        self.assertEqual(len(moments[0][0]["line"]), STEPS + MOMENTS)
 
-    def test_every_source_has_a_name(self):
-        self.assertEqual(set(page_module.SOURCES), set(SOURCES))
+    def test_the_recorded_page_says_when_and_how_trading_went(self):
+        screen = finished_page("recorded", get_moments("recorded"), 0.0001)
+        self.assertIn("RECORDED 25 DEC 2026, 07:30 UTC", screen)
+        self.assertIn("\u22120.25 USDT", screen)
+        self.assertIn("6 gaps of at least 1 cent each", screen)
+        forex = finished_page("forex", [make_recording_quotes()], 0)
+        self.assertIn("LIVE FOREX RATES, 25 DEC 2026, 07:30 UTC", forex)
+        self.assertIn("<th>Most in", forex)
 
     def test_pair_without_day_prices(self):
         quotes = copy.deepcopy(load_file("snapshot"))
@@ -105,33 +138,12 @@ class PageTests(unittest.TestCase):
         self.assertIsNone(day_change(quotes[3]))
         self.assertIn("32 pairs", view(quotes, 0))
 
-    def test_simulated_market_moves(self):
-        first, second = make_forex(0), make_forex(1)
-        self.assertNotEqual(first[0]["bid"], second[0]["bid"])
-        # The history slides by one tick: what was now becomes the one before.
-        self.assertEqual(first[0]["history"]["close"][1:], second[0]["history"]["close"][:-1])
-        self.assertEqual(len(make_forex(MOMENTS - 1)[0]["history"]["close"]), STEPS)
-
-    def test_loops_open_and_close(self):
-        paths = []
-        for quotes in get_moments("forex"):
-            loops = find_arbitrage(build_edges(quotes))
-            path = loops[0]["path"] if loops else None
-            if not paths or paths[-1] != path:
-                paths.append(path)
-        first = ["USD", "EUR", "GBP", "NZD", "USD"]
-        self.assertEqual(paths, [first, None, ["USD", "INR", "JPY", "AUD", "USD"], None, first])
-
-    def test_rupee_loop_is_worth_trading(self):
-        loop = find_arbitrage(build_edges(make_forex(23)))[0]
-        self.assertIn("INR", loop["path"])
-        self.assertGreater(loop["max_start"], 100_000)
-
     def test_every_tick_is_on_the_page(self):
-        screen = live_page("forex", get_moments("forex"), 0)
+        moments = get_moments("recorded")
+        screen = finished_page("recorded", moments, 0)
         self.assertEqual(screen.count('class="scene"'), MOMENTS)
         for moment in (0, 7, MOMENTS - 1):
-            quote = make_forex(moment)[0]
+            quote = moments[moment][0]
             self.assertIn(f'style="--i:{moment}">{price((quote["bid"] + quote["ask"]) / 2)}<', screen)
 
     def test_turns(self):
@@ -140,11 +152,11 @@ class PageTests(unittest.TestCase):
 
     def test_live_update_hides_the_one_before_and_keeps_the_seats(self):
         quotes = load_file("snapshot")
-        first, seats = live_update(0, quotes, 0, None)
+        first, seats = live_update("binance", 0, quotes, 0, None)
         self.assertNotIn("<style>", first)
         for quote in quotes:
             quote["last"] = quote["bid"] * 0.99
-        second, again = live_update(1, quotes, 0.001, seats)
+        second, again = live_update("binance", 1, quotes, 0.001, seats)
         self.assertIn("#view0{display:none}", second)
         self.assertIn(' rise"', second)
         self.assertEqual(seats, again)

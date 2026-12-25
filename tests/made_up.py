@@ -1,4 +1,4 @@
-"""A made-up forex market for the demo screen. The same every time it runs.
+"""A made-up forex market with planted loops, for tests only. The app shows real prices.
 
 The market moves: make_forex(0), make_forex(1), ... are the following ticks.
 """
@@ -6,7 +6,7 @@ The market moves: make_forex(0), make_forex(1), ... are the following ticks.
 import random
 
 STEPS = 60      # ticks of history shown in the charts
-MOMENTS = 40    # ticks the demo plays before it starts again
+MOMENTS = 40    # ticks before it starts again
 
 # Dollar value of one unit: the European Central Bank's reference rates of
 # 24 December 2026, from frankfurter.dev. Real starting points; every price
@@ -80,3 +80,19 @@ def make_forex(moment=0):
             "open": close[0], "high": max(close), "low": min(close), "last": close[-2],
             "history": {"close": close, "volume": data["volume"][moment:moment + STEPS]}})
     return quotes
+
+
+def make_recording():
+    """In the form of data/recording.json, with the made-up market standing in for all three."""
+    from arbitrage.record import pack
+    ticks = [make_forex(max(0, i - STEPS)) for i in range(STEPS + MOMENTS)]
+    for quotes in ticks:
+        for quote in quotes:
+            quote["time"] = 1798183800
+    plain = [[{key: quote[key] for key in ("base", "quote", "bid", "ask")} for quote in quotes] for quotes in ticks]
+    rows = [{"delay": delay, "dollars": dollars, "finished": 3, "broken": 2, "missed": 1, "refused": 0}
+            for delay, dollars in ((0, 1.5), (0.01, -0.25))]
+    return {"recorded": "2026-12-25T07:30:00+00:00", "every": 1.5, "forex_time": 1798183800,
+            "markets": {"binance": pack(ticks), "forex": pack(plain), "india": pack(plain)},
+            "paper": {"fee": 0.0001, "seconds": 300, "prices": 9, "gaps": 6, "promised": 1.6, "least": 0.01,
+                      "budget": 1000, "rows": rows}}

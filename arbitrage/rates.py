@@ -1,12 +1,16 @@
-"""Where quotes come from: saved files, or Binance's public REST API."""
+"""Where quotes come from. All live sources are public and need no API key.
+
+binance   the exchange's best bid and ask, with order sizes
+forex     bank rates from TrueFX (Integral), 7 currencies, no order sizes
+india     CoinDCX, an Indian exchange that trades in rupees, no order sizes
+snapshot  saved Binance prices, for working offline
+sample    three made-up quotes that are easy to check by hand"""
 
 import json
 import os
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-
-from arbitrage.simulate import make_forex
 
 DATA_FOLDER = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data")
 
@@ -25,7 +29,11 @@ history_cache = {}
 ASSETS = ["BTC", "ETH", "BNB", "SOL", "XRP", "ADA", "DOGE", "LTC", "TRX", "LINK",
           "USDT", "USDC", "FDUSD", "EUR", "TRY", "BRL", "JPY"]
 
-SOURCES = ["sample", "forex", "snapshot", "binance"]
+FOREX_URL = "https://webrates.truefx.com/rates/connect.html?f=csv"
+INDIA_URL = "https://api.coindcx.com/exchange/ticker"
+INDIA_ASSETS = ["INR", "USDT", "USDC", "BTC", "ETH", "BNB", "SOL", "XRP", "ADA", "DOGE", "LTC", "TRX", "LINK"]
+
+SOURCES = ["binance", "forex", "india", "snapshot", "sample"]
 
 
 class RatesUnavailable(Exception):
@@ -67,6 +75,60 @@ def fetch_binance():
             return parse_binance(json.load(response))
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise RatesUnavailable(f"Could not get Binance rates: {error}") from error
+
+
+def parse_forex(text):
+    """Rows like EUR/USD,1798183659761,1.06,841,1.07,069,...: each price is split in two parts."""
+    quotes = []
+    for line in text.split():
+        parts = line.split(",")
+        if len(parts) < 6 or "/" not in parts[0]:
+            continue
+        base, other = parts[0].split("/")
+        bid, ask = float(parts[2] + parts[3]), float(parts[4] + parts[5])
+        if 0 < bid <= ask:
+            quote = {"base": base, "quote": other, "bid": bid, "ask": ask, "time": int(parts[1]) / 1000}
+            day = [float(part or 0) for part in parts[6:9]]   # high, low and open
+            if len(day) == 3 and min(day) > 0:
+                quote.update(high=max(day), low=min(day), open=day[2])
+            quotes.append(quote)
+    return quotes
+
+
+def fetch_forex():
+    try:
+        with urllib.request.urlopen(FOREX_URL, timeout=10) as response:
+            quotes = parse_forex(response.read().decode())
+    except (OSError, ValueError) as error:
+        raise RatesUnavailable(f"Could not get forex rates: {error}") from error
+    if not quotes:
+        raise RatesUnavailable("TrueFX sent no forex rates")
+    return quotes
+
+
+def parse_india(tickers):
+    pairs = {base + quote: (base, quote) for base in INDIA_ASSETS for quote in INDIA_ASSETS if base != quote}
+    quotes = []
+    for ticker in tickers:
+        if ticker.get("market") in pairs:
+            base, quote = pairs[ticker["market"]]
+            bid, ask = float(ticker.get("bid") or 0), float(ticker.get("ask") or 0)
+            if 0 < bid <= ask:
+                quotes.append({"base": base, "quote": quote, "bid": bid, "ask": ask})
+    return quotes
+
+
+def fetch_india():
+    # Without a browser-like name the exchange may refuse the request.
+    request = urllib.request.Request(INDIA_URL, headers={"User-Agent": "currency-arbitrage-detector"})
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            quotes = parse_india(json.load(response))
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise RatesUnavailable(f"Could not get CoinDCX rates: {error}") from error
+    if not quotes:
+        raise RatesUnavailable("CoinDCX sent no rates")
+    return quotes
 
 
 def add_day_prices(quotes):
@@ -120,5 +182,7 @@ def get_quotes(source):
     if source == "binance":
         return fetch_binance()
     if source == "forex":
-        return make_forex()
+        return fetch_forex()
+    if source == "india":
+        return fetch_india()
     return load_file(source)

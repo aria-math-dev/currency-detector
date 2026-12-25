@@ -2,6 +2,9 @@
 
 import math
 
+MOMENTS = 40    # ticks a recording plays before it starts again
+STEPS = 60      # ticks of history shown in the small price lines
+
 
 def number(value, digits=6):
     """Format with a fixed count of meaningful digits and no exponent."""

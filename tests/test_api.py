@@ -1,5 +1,6 @@
 import io
 import json
+import socket
 import threading
 import unittest
 import urllib.error
@@ -7,8 +8,9 @@ import urllib.request
 from unittest.mock import patch
 
 from arbitrage import rates
-from arbitrage.api import make_server
+from arbitrage.api import Handler, make_server, newest
 from arbitrage.rates import RatesUnavailable
+from tests.made_up import make_recording
 
 
 class SilentStream:
@@ -22,6 +24,9 @@ class SilentStream:
 
 
 class ApiTests(unittest.TestCase):
+    def setUp(self):
+        newest.clear()
+
     @classmethod
     def setUpClass(cls):
         cls.server = make_server(port=0)
@@ -47,9 +52,9 @@ class ApiTests(unittest.TestCase):
 
     def test_get(self):
         self.assertEqual(self.call("/health"), (200, {"status": "ok"}))
-        self.assertEqual(len(self.call("/rates")[1]["quotes"]), 5)
-        self.assertTrue(self.call("/arbitrage")[1]["found"])
-        self.assertFalse(self.call("/arbitrage?fee=0.01")[1]["found"])
+        self.assertEqual(len(self.call("/rates?source=sample")[1]["quotes"]), 5)
+        self.assertTrue(self.call("/arbitrage?source=sample")[1]["found"])
+        self.assertFalse(self.call("/arbitrage?source=sample&fee=0.01")[1]["found"])
 
     def test_screen(self):
         def status(path):
@@ -62,13 +67,16 @@ class ApiTests(unittest.TestCase):
                 error.close()
                 return error.code
 
-        self.assertEqual(status("/"), 200)
-        self.assertEqual(status("/?source=snapshot&fee=0.001"), 200)
+        with patch("arbitrage.page.load_recording", return_value=make_recording()):
+            self.assertEqual(status("/?source=recorded&fee=0.001"), 200)
+        with patch("arbitrage.api.get_quotes", return_value=rates.load_file("sample")):
+            self.assertEqual(status("/?source=forex&pause=1"), 200)
         for path in ("/?source=x", "/?fee=abc", "/?fee=nan", "/?fee=2"):
             self.assertEqual(status(path), 400)
         with patch("arbitrage.api.get_quotes", side_effect=RatesUnavailable("down")), \
                 patch("arbitrage.api.price_stream", return_value=SilentStream()):
-            self.assertEqual(status("/?source=binance"), 502)
+            self.assertEqual(status("/"), 502)
+            self.assertEqual(status("/?source=india"), 502)
 
     def test_live_page_keeps_adding_screens(self):
         calls = []
@@ -84,7 +92,7 @@ class ApiTests(unittest.TestCase):
                 patch("arbitrage.api.add_day_prices", side_effect=lambda quotes: quotes), \
                 patch("arbitrage.api.add_history", side_effect=lambda quotes: quotes), \
                 patch("arbitrage.api.price_stream", return_value=SilentStream()), \
-                patch("arbitrage.api.STREAM_SECONDS", 0), patch("arbitrage.api.STREAM_UPDATES", 4):
+                patch.dict("arbitrage.api.STREAM_SECONDS", binance=0), patch("arbitrage.api.STREAM_UPDATES", 4):
             with self.opener.open(url) as response:
                 page = response.read().decode()
             for i in range(4):
@@ -94,6 +102,20 @@ class ApiTests(unittest.TestCase):
                 paused = response.read().decode()
         self.assertNotIn('id="view1"', paused)
         self.assertIn("Resume", paused)
+
+    def test_forex_page_updates_and_visitors_share_requests(self):
+        url = f"http://127.0.0.1:{self.server.server_port}/?source=forex"
+        with patch("arbitrage.api.get_quotes", return_value=rates.load_file("sample")) as asked, \
+                patch.dict("arbitrage.api.STREAM_SECONDS", forex=0), patch("arbitrage.api.STREAM_UPDATES", 3):
+            with self.opener.open(url) as response:
+                page = response.read().decode()
+        self.assertEqual(page.count("LIVE FOREX RATES"), 3)
+        self.assertEqual(asked.call_count, 1)
+
+    def test_a_silent_visitor_is_disconnected(self):
+        with patch.object(Handler, "timeout", 0.2):
+            with socket.create_connection(("127.0.0.1", self.server.server_port), timeout=5) as visitor:
+                self.assertEqual(visitor.recv(10), b"")
 
     def test_live_history_is_added_and_kept(self):
         rows = [[0, "1", "1", "1", str(price), "0", 0, "500", 0, "0", "0", "0"] for price in (1, 2, 3)]
@@ -120,7 +142,7 @@ class ApiTests(unittest.TestCase):
 
     def test_errors(self):
         self.assertEqual(self.call("/nope")[0], 404)
-        for path in ("?source=x", "?fee=abc", "?fee=nan", "?max_loops=0"):
+        for path in ("?source=x", "?source=sample&fee=abc", "?source=sample&fee=nan", "?source=sample&max_loops=0"):
             self.assertEqual(self.call("/arbitrage" + path)[0], 400)
         for body in ("not json", "[]", "{}", '{"quotes": 5}', '{"quotes": [], "fee": "x"}'):
             self.assertEqual(self.call("/arbitrage", body)[0], 400)

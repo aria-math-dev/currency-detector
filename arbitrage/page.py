@@ -5,31 +5,36 @@ live_page()     one view, made fresh for a request to the REST server
 page_start()    the top of a page that never ends, followed by a live_update()
                 every few seconds; each update hides the one before it
 
-How it moves: the simulated market is worked out tick by tick in advance, and
-CSS shows each tick in turn. See turns().
+How the saved page moves: it holds real prices recorded tick by tick (see
+record.py), and CSS shows each tick in turn. See turns().
 """
 
 import os
+from datetime import datetime, timezone
 from html import escape
 
 from arbitrage.circle import Shapes, draw_graph
 from arbitrage.detector import find_negative_cycle
 from arbitrage.engine import break_even_fee, rank_loops
-from arbitrage.formats import fee_name, turns
+from arbitrage.formats import MOMENTS, fee_name, turns
 from arbitrage.graph import build_edges
-from arbitrage.panels import (draw_fee_chart, draw_feed, draw_loops, draw_market_chart, draw_proof,
-                              draw_side, draw_study, draw_volume, pairs_in_loop, status_numbers)
+from arbitrage.panels import (draw_fee_chart, draw_feed, draw_loops, draw_market_chart, draw_paper,
+                              draw_proof, draw_side, draw_study, draw_volume, pairs_in_loop, status_numbers)
 from arbitrage.rates import get_quotes
-from arbitrage.simulate import MOMENTS, make_forex
+from arbitrage.record import load_recording, unpack
 from arbitrage.study import load_study
 
 # source: (menu text, title of the rate feed)
-SOURCES = {"forex": ("Simulated forex", "SIMULATED RATE FEED"),
-           "snapshot": ("Saved Binance prices", "SAVED RATE FEED"),
-           "binance": ("Live Binance prices", "LIVE RATE FEED"),
-           "sample": ("Small example", "EXAMPLE RATE FEED")}
+SOURCES = {"binance": ("Live crypto, Binance", "LIVE BINANCE RATES"),
+           "forex": ("Live forex, bank rates", "LIVE FOREX RATES"),
+           "india": ("Live rupee, CoinDCX", "LIVE RUPEE RATES"),
+           "recorded": ("Recorded crypto, Binance", "BINANCE"),
+           "recorded-forex": ("Recorded forex, bank rates", "FOREX"),
+           "recorded-india": ("Recorded rupee, CoinDCX", "RUPEE MARKET")}
+RECORDED = {"recorded": "binance", "recorded-forex": "forex", "recorded-india": "india"}
+FEES = (0, 0.0001, 0.001)
 
-TICK = 1.2                # seconds each tick of the simulated market is shown
+TICK = 1.2                # seconds each recorded tick is shown
 
 with open(os.path.join(os.path.dirname(__file__), "screen.css"), encoding="utf-8") as file:
     STYLE = "\n" + file.read()
@@ -61,6 +66,22 @@ class Answer:
             self.path = self.ranked[0]["path"]
 
 
+def clock(seconds):
+    return datetime.fromtimestamp(seconds, timezone.utc).strftime("%d %b %Y, %H:%M UTC")
+
+
+def feed_title(source, quotes):
+    """The name of the feed, and how old its prices are where that is not obvious."""
+    title = SOURCES[source][1]
+    if source in RECORDED:
+        recording = load_recording()
+        seconds = datetime.fromisoformat(recording["recorded"]).timestamp()
+        return f"{title}, RECORDED {clock(seconds).upper()}"
+    if source == "forex" and "time" in quotes[0]:   # banks close at weekends and on holidays
+        return f"{title}, {clock(max(quote['time'] for quote in quotes)).upper()}"
+    return title
+
+
 def draw_view(source, moments, fee, view_id, menu, controls, seats=None):
     """One screen. moments is a list of ticks; with one tick, nothing changes."""
     quotes = moments[0]
@@ -73,22 +94,23 @@ def draw_view(source, moments, fee, view_id, menu, controls, seats=None):
     traded = [quotes[place] for place in pairs_in_loop(quotes, answers[0].path) or range(len(quotes))
               if "history" in quotes[place]]
     if len(traded) >= 2:
-        charts = draw_volume(traded[0], len(moments) > 1) + draw_volume(traded[1], len(moments) > 1)
+        charts = draw_volume(traded[0]) + draw_volume(traded[1])
     else:
         charts = draw_market_chart(quotes) + fees
         fees = ""
-    status = turns([f"<dl>{status_numbers(source, answer)}</dl>"
-                    for answer in answers])
+    status = turns([f"<dl>{status_numbers(answer, tick)}</dl>" for tick, answer in zip(moments, answers)])
     loops = turns([draw_loops(answer.ranked, answer.finished, answer.currencies) for answer in answers])
     proof = turns([draw_proof(answer.path, answer.edges, answer.cycle) or "<section></section>" for answer in answers])
-    study = "" if source in ("forex", "sample") else draw_study(load_study())
+    study = draw_study(load_study()) if source == "binance" else ""
+    if source == "recorded":
+        study = draw_paper(load_recording()["paper"])
     shapes_used = shapes.draw()
-    return (f"{shapes_used}{menu}{draw_feed(moments, SOURCES[source][1])}{draw_side(moments, answers, view_id)}<main>"
+    return (f"{shapes_used}{menu}{draw_feed(moments, feed_title(source, quotes))}{draw_side(moments, answers, view_id)}<main>"
             f'<div class="charts" id="charts{view_id}">{charts}</div>'
             f'<div class="desk" id="desk{view_id}"><div class="status">{status}{controls}</div>{graph}</div>'
             f'<div id="fees{view_id}">{fees}</div>'
             f'<div class="loops" id="loops{view_id}" tabindex="0" aria-label="Loops">{loops}</div>'
-            f"{proof}{study}</main>"), shapes.seats
+            f"{study}{proof}</main>"), shapes.seats
 
 
 def page_start(extra_head=""):
@@ -99,7 +121,7 @@ def page_start(extra_head=""):
             f'<meta name="viewport" content="width=device-width,initial-scale=1">'
             f"<title>Currency arbitrage detector</title>"
             f'<meta name="claude:search" content="Moving dark trading screen for a currency arbitrage detector. '
-            f"Prices tick, volume bars scroll, and a circle of currencies lights up green when a profitable loop "
+            f"Real prices tick, and a circle of all currencies lights up green when a profitable loop "
             f'opens. Pick a market and a fee, or pause it.">'
             f'<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&amp;display=swap">'
             f"{extra_head}<style>{STYLE}</style></head><body><h1>Currency arbitrage detector</h1>{FADES}{tabs}"
@@ -122,20 +144,19 @@ def fee_menu(fee, choices):
 
 
 def get_moments(source):
-    """Every tick of the simulated market, or just the current prices of a real one."""
-    if source == "forex":
-        return [make_forex(moment) for moment in range(MOMENTS)]
+    """Every tick of a recording, or just the current prices of a live market."""
+    if source in RECORDED:
+        return unpack(load_recording()["markets"][RECORDED[source]])
     return [get_quotes(source)]
 
 
 def saved_page():
     """All views in one file. Radio buttons and CSS choose which one is visible."""
-    starts = {"forex": 0.0002, "snapshot": 0}   # the fee each market opens with
-    plan = [("forex", (0, 0.0002, 0.001)), ("snapshot", (0, 0.00001, 0.001))]
-    views = [(source, fee) for source, fees in plan for fee in fees]
+    starts = {"recorded": 0.0001, "recorded-forex": 0, "recorded-india": 0}   # the fee each market opens with
+    views = [("recorded", fee) for fee in FEES] + [("recorded-forex", 0), ("recorded-india", 0)]
     radios = body = rules = ""
     for i, (source, fee) in enumerate(views):
-        checked = " checked" if (source, fee) == ("forex", starts["forex"]) else ""
+        checked = " checked" if (source, fee) == ("recorded", starts["recorded"]) else ""
         radios += (f'<input type="radio" name="view" id="v{i}"{checked} '
                    f'aria-label="{SOURCES[source][0]}, {fee_name(fee)}">')
         rules += f"#v{i}:checked~#view{i}{{display:grid}}"
@@ -152,47 +173,48 @@ def saved_page():
     return f"{page_start()}<style>.view{{display:none}}{rules}</style>{radios}{body}{PAGE_END}"
 
 
-def live_menus(source, fee, form):
-    links = "".join(f'<a class="pick{" on" if name == source else ""}" href="/?source={name}&amp;fee={fee:g}">'
-                    f"{SOURCES[name][0]}</a>" for name in SOURCES)
-    fees = "".join(f'<a class="pick{" on" if choice == fee else ""}" href="/?source={source}&amp;fee={choice:g}">'
-                   f"{fee_name(choice)}</a>" for choice in (0, 0.0002, 0.0005, 0.001))
-    if form:
-        fees += (f'<form><input type="hidden" name="source" value="{source}">'
-                 f'<input type="text" inputmode="decimal" name="fee" value="{fee:g}" '
-                 f'aria-label="Fee as a fraction, 0.001 is 0.1%"><button>Set</button></form>')
-    return source_menu(source, links), fee_menu(fee, fees)
+def source_links(source, fee):
+    return "".join(f'<a class="pick{" on" if name == source else ""}" href="/?source={name}&amp;fee={fee:g}">'
+                   f"{SOURCES[name][0]}</a>" for name in SOURCES)
 
 
-def live_page(source, moments, fee):
-    """A complete page that ends: simulated, saved or paused prices."""
+def finished_page(source, moments, fee):
+    """A complete page that ends: recorded or paused prices."""
     if not moments[0]:
         raise ValueError("no prices to show")
-    menu, fees = live_menus(source, fee, form=True)
+    fees = "".join(f'<a class="pick{" on" if choice == fee else ""}" href="/?source={source}&amp;fee={choice:g}">'
+                   f"{fee_name(choice)}</a>" for choice in FEES)
+    fees += (f'<form><input type="hidden" name="source" value="{source}">'
+             f'<input type="text" inputmode="decimal" name="fee" value="{fee:g}" '
+             f'aria-label="Fee as a fraction, 0.001 is 0.1%"><button>Set</button></form>')
     hold = HOLD
-    if source == "binance":
-        hold = f'<a class="hold" href="/?source=binance&amp;fee={fee:g}">Resume</a>'
-    view, _ = draw_view(source, moments, fee, 0, menu, hold + fees)
+    if source not in RECORDED:
+        hold = f'<a class="hold" href="/?source={source}&amp;fee={fee:g}">Resume</a>'
+    view, _ = draw_view(source, moments, fee, 0, source_menu(source, source_links(source, fee)),
+                        hold + fee_menu(fee, fees))
     return f'{page_start()}<div class="view" id="view0">{view}</div>{PAGE_END}'
 
 
-def live_update(count, quotes, fee, seats, speed=0):
+def live_update(source, count, quotes, fee, seats, speed=0):
     """The next screen of a page that is still loading. It hides the one before.
 
     Returns the HTML and who sits where, so the circle keeps its order.
     """
-    # Menus would close at every update, so a live page offers plain links.
-    choices = "".join(f'<a class="hold{" on" if choice == fee else ""}" href="/?source=binance&amp;fee={choice:g}">'
-                      f"{fee_name(choice)}</a>" for choice in (0, 0.0002, 0.001))
-    choices += f'<a class="hold" href="/?source=binance&amp;fee={fee:g}&amp;pause=1">Pause</a>'
+    # A menu would close at every update, so this one opens while the mouse is over it.
+    choices = "".join(f'<a class="hold{" on" if choice == fee else ""}" href="/?source={source}&amp;fee={choice:g}">'
+                      f"{fee_name(choice)}</a>" for choice in FEES)
+    pause = f"/?source={source}&amp;fee={fee:g}&amp;pause=1"
+    choices += f'<a class="hold" href="{pause}">Pause</a>'
     if speed:
         choices = f'<span class="speed">{speed:,.0f} prices/s</span>{choices}'
-    menu = '<a class="menu" href="/"><span class="burger"></span>Live Binance prices</a>'
-    view, seats = draw_view("binance", [quotes], fee, count, menu, choices, seats)
+    menu = (f'<div class="menu live"><a class="head" href="{pause}"><span class="burger"></span>'
+            f'{SOURCES[source][0]}</a><div class="drop">{source_links(source, fee)}</div></div>')
+    view, seats = draw_view(source, [quotes], fee, count, menu, choices, seats)
     hide = f"<style>#view{count - 1}{{display:none}}</style>" if count else ""
     return f'<div class="view flow" id="view{count}">{view}</div>{hide}', seats
 
 
 def error_page(error):
     return (page_start() + f'<p class="note">{escape(str(error))}</p>'
-                          f'<p class="note"><a href="/"><u>Back to the simulated prices</u></a></p>' + PAGE_END)
+                          f'<p class="note"><a href="/?source=recorded"><u>See the recorded prices</u></a></p>'
+            + PAGE_END)

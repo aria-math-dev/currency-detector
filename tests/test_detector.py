@@ -5,7 +5,7 @@ import unittest
 from arbitrage.detector import reprice
 from arbitrage.engine import break_even_fee, find_arbitrage
 from arbitrage.graph import build_edges
-from arbitrage.rates import load_file, parse_binance
+from arbitrage.rates import load_file, parse_binance, parse_forex, parse_india
 
 
 def q(base, quote, bid, ask):
@@ -160,6 +160,20 @@ class InputTests(unittest.TestCase):
         for fee in (-0.1, 1, float("nan")):
             with self.assertRaises(ValueError):
                 build_edges([], fee)
+
+    def test_parse_forex(self):
+        # Two real rows of TrueFX, 25 December 2026. Each price comes in two parts.
+        text = ("EUR/USD,1798183659761,1.06,841,1.07,069,1.07100,1.06700,1.06900\r\n"
+                "USD/JPY,1798183804571,161.,758,162.,002\r\n\r\nnonsense\r\n")
+        euro, yen = parse_forex(text)
+        self.assertEqual(euro, {**q("EUR", "USD", 1.06841, 1.07069), "time": 1798183659.761,
+                                "high": 1.071, "low": 1.067, "open": 1.069})
+        self.assertEqual((yen["bid"], yen["ask"]), (161.758, 162.002))
+
+    def test_parse_india(self):
+        tickers = [{"market": "BTCINR", "bid": "4855533.8", "ask": "4870788"}, {"market": "BTCUSDT", "bid": "0", "ask": 5},
+                   {"market": "ACEINR", "bid": "6", "ask": "7"}, {"market": "ETHINR", "bid": None, "ask": None}]
+        self.assertEqual(parse_india(tickers), [q("BTC", "INR", 4855533.8, 4870788)])
 
     def test_parse_binance(self):
         tickers = [

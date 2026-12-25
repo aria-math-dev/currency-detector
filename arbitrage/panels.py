@@ -4,12 +4,12 @@ import math
 from html import escape
 
 from arbitrage.detector import reprice
-from arbitrage.formats import colour, day_change, number, percent, price_turns, signed, turns
+from arbitrage.formats import MOMENTS, STEPS, colour, day_change, number, percent, price_turns, signed, turns
 from arbitrage.graph import build_edges
-from arbitrage.simulate import MOMENTS, SERIES, STEPS
+from arbitrage.paper import dollars
 from arbitrage.study import length_of, lifetime_text
 
-PAPER_EQUITY = 100_000   # pretend dollars, only used with simulated prices
+MINUS = "\u2212"
 
 ICONS = [("graph", "Graph", "M3 17v-4M7 17v-7M11 17V7M15 17V4M2 8L9 3M17 17H1"),
          ("charts", "Charts", "M2 14L7 9L10 12L17 4M12 4h5v5M1 18h18"),
@@ -62,7 +62,7 @@ def draw_pairs(moments, places):
     for place in places:
         quote = moments[0][place]
         if len(moments) > 1:
-            picture = draw_line(SERIES[f"{quote['base']}/{quote['quote']}"]["close"], STEPS)
+            picture = draw_line(quote["line"], STEPS)
         elif "history" in quote:
             picture = draw_line(quote["history"]["close"])
         elif day_change(quote) is not None:
@@ -132,20 +132,16 @@ def short(value):
     return number(value, 3)
 
 
-def draw_volume(quote, moving):
+def draw_volume(quote):
     """Traded value over time. Green when the price rose in that step, red when it fell."""
     name = f"{quote['base']}/{quote['quote']}"
-    history = SERIES[name] if moving else quote["history"]
-    close, volume = history["close"], history["volume"]
+    close, volume = quote["history"]["close"], quote["history"]["volume"]
     top = max(volume) or 1
     bars = ""
     for i, value in enumerate(volume):
         tone = "up" if i == 0 or close[i] >= close[i - 1] else "down"
         bars += f'<i><b style="bottom:0;height:{100 * value / top:.0f}%;background:var(--bar-{tone})"></b></i>'
-    if moving:
-        bars = (f'<div class="strip" style="--wide:{100 * len(volume) / STEPS:.2f}%;'
-                f'--go:{-100 * MOMENTS / len(volume):.3f}%">{bars}</div>')
-    return (f'<section class="chart"><h2>{escape(name)} volume trend</h2>'
+    return (f'<section class="chart"><h2>{escape(name)} volume, last 30 hours</h2>'
             f'<div class="plot"><div class="bars" aria-hidden="true">{bars}</div>'
             f'<div class="axis"><span>{short(top)}</span><span>{short(top / 2)}</span><span>0</span></div>'
             f"</div></section>")
@@ -191,7 +187,7 @@ def draw_fee_chart(path, quotes, limit):
 
 # ---------- tables and numbers
 
-def status_numbers(source, answer):
+def status_numbers(answer, quotes):
     if not answer.ranked:
         numbers = [("Best Loop", "none")]
     else:
@@ -200,16 +196,10 @@ def status_numbers(source, answer):
         tone = colour(gain)
         word = "Profit" if gain > 0 else "Loss"
         numbers = [("Best Loop", f'<span class="{tone}">{percent(gain)}</span>')]
-        if source == "forex":
-            # What the pretend account would make, limited by the order sizes.
-            dollars = {edge.source: edge.rate for edge in answer.edges if edge.target == "USD"}
-            used = min(PAPER_EQUITY, best["max_start"] * dollars.get(best["currency"], 1))
-            numbers = [("Paper Equity", f"${PAPER_EQUITY:,}"),
-                       (f"Loop {word}", f'<span class="{tone}">${abs(used * gain / 100):,.2f}</span>')] + numbers
-        elif best["max_start"] is not None:
-            money = escape(best["currency"])
-            numbers += [(word, f'<span class="{tone}">{number(abs(best["max_profit"]), 3)} {money}</span>'),
-                        ("Most In", f"{number(best['max_start'])} {money}")]
+        worth = dollars(best["currency"], {(quote["base"], quote["quote"]): quote for quote in quotes})
+        if best["max_start"] is not None and worth is not None:
+            numbers += [(word, f'<span class="{tone}">${number(abs(best["max_profit"]) * worth, 3)}</span>'),
+                        ("Most In", f"${best['max_start'] * worth:,.2f}")]
     numbers.append(("Break-even", number(answer.limit * 100, 3) + "%"))
     return "".join(f"<div><dt>{name}</dt><dd>{value}</dd></div>" for name, value in numbers)
 
@@ -273,6 +263,22 @@ def draw_proof(path, edges, cycle):
             f"Turned back into money: e<sup>{signed(-total)}</sup> &minus; 1 = "
             f"{percent((math.exp(-total) - 1) * 100)}.</p>"
             f'<p class="note">Bellman-Ford, checking all {len(edges)} trades: {draw_verdict(cycle)}.</p></section>')
+
+
+def draw_paper(paper):
+    """What trading the recorded gaps on paper would have made."""
+    rows = ""
+    for row in paper["rows"]:
+        money = f"{row['dollars']:+,.2f}".replace("-", MINUS)
+        rows += (f'<tr><td>{row["delay"] * 1000:g} ms<td>{row["finished"]}<td>{row["broken"]}<td>{row["missed"]}'
+                 f'<td>{row["refused"]}<td class="{colour(row["dollars"])}">'
+                 f'{money} USDT')
+    return (f'<section class="loops" tabindex="0" aria-label="Paper trades"><h2>Could you have taken the money? '
+            f'{paper["seconds"] / 60:.0f} minutes of trading on paper</h2><table><tr><th>Time per order<th>Finished'
+            f"<th>Broken off halfway<th>Price already gone<th>Too small<th>Result{rows}</table>"
+            f'<p class="note">{paper["gaps"]} gaps of at least {paper["least"] * 100:g} cent each, '
+            f'{paper["promised"]:,.2f} USDT together, at a fee of {number(paper["fee"] * 100, 3)}% and at most '
+            f'{paper["budget"]:,} USDT per loop. An ordinary Binance account pays 0.1%.</p></section>')
 
 
 def draw_study(result):

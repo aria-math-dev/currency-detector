@@ -1,0 +1,29 @@
+name: Record real prices
+
+# Records five minutes of real prices and puts them on the public page.
+# Start it by hand: Actions > Record real prices > Run workflow.
+on:
+  workflow_dispatch:
+  push:
+    paths: [arbitrage/record.py, .github/workflows/record.yml]
+
+permissions:
+  contents: write
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 main.py build
+      - run: python3 main.py record --minutes 5
+      - run: python3 -m unittest
+      - name: Save the recording and the page
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/recording.json docs/index.html
+          git commit -m "Record real prices"
+          git pull --rebase
+          git push

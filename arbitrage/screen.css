@@ -34,7 +34,6 @@ body>input{position:fixed;top:0;opacity:0;pointer-events:none}
 .turns>.rise,.turns>.fall{animation:turn PLAYs step-end infinite,hits PLAYs linear infinite;animation-delay:calc(var(--i)*TICKs)}
 @keyframes hit{from{background:var(--hit)}}@keyframes hits{0%{background:var(--hit)}FADE%,100%{background:transparent}}
 .strip{animation:slide PLAYs linear infinite}@keyframes slide{to{transform:translateX(var(--go))}}
-.bars{overflow:hidden}.bars .strip{display:flex;flex:none;gap:1.5px;width:var(--wide)}
 .pulse{fill:none;stroke:#effff4;stroke-linecap:round;stroke-dasharray:7 200;animation:run 1.2s linear infinite}@keyframes run{from{stroke-dashoffset:7}to{stroke-dashoffset:-100}}
 #hold:checked~.view *{animation-play-state:paused!important}.hold .go,#hold:checked~.view .hold .stop{display:none}#hold:checked~.view .hold .go{display:inline}
 .flow .side{position:static;height:auto}
@@ -53,6 +52,8 @@ dt{color:#b9bdc7}dt::after{content:":"}dd{margin:0;font-weight:700}
 .graph{background:linear-gradient(#262b35 1px,transparent 1px) 0 0/100% 98px,linear-gradient(90deg,#262b35 1px,transparent 1px) 60px 0/166px 100%}
 .graph svg{display:block;width:100%;max-width:980px;margin:auto}.graph text{text-anchor:middle;fill:var(--ink)}
 .graph .thin{fill:#c0c4cd;font-size:14.5px;paint-order:stroke;stroke:var(--panel);stroke-width:4px}.graph .rate{font-size:16.5px}.graph .name{font-size:19px}
+.crowded .rate{font-size:14px}.crowded .name{font-size:14.5px}.crowded .thin{font-size:13px}
+.live:hover .drop,.live:focus-within .drop{display:grid}.live .drop{display:none}.live{position:relative}.live a.head{display:flex;align-items:center;gap:12px;height:50px;padding:0 16px;color:var(--soft)}
 .glow{filter:drop-shadow(0 0 6px color-mix(in srgb,var(--tone) 75%,transparent))}
 .note{color:var(--soft);margin:0;padding:10px 14px}
 .loops{overflow-x:auto}.loops td,.loops th{padding:9px 14px;text-align:right;white-space:nowrap;border-top:1px solid var(--line)}.loops tr>:first-child{text-align:left}.loops h2{padding:10px 14px}.pairs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:0 24px;align-items:start}.pairs td{white-space:normal}
