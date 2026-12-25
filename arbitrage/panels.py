@@ -155,7 +155,8 @@ def draw_chart(title, values, names, digits, film=False):
     if film:
         bars = (f'<div class="strip" style="--wide:{100 * len(values) / STEPS:.2f}%;'
                 f'--go:{-100 * MOMENTS / len(values):.3f}%">{bars}</div>')
-    axis = f"<span>{percent(top, digits)}</span><span>{percent(bottom, digits)}</span>"
+    ends = [percent(value, digits) if value else "0" for value in (top, bottom)]
+    axis = f"<span>{ends[0]}</span><span>{ends[1]}</span>"
     return (f'<section class="chart"><h2>{title}</h2><div class="plot"><div class="bars" '
             f'aria-hidden="true">{bars}</div><div class="axis">{axis}</div></div></section>')
 

@@ -203,7 +203,8 @@ def draw_neighbours(art, source, target, label, back):
     outer = seats.along(source, target, RADIUS + 10, seats.node + 5, seats.node + 15)
     art.strong += art.line(outer, f'stroke-width="6" marker-end="url(#big{end})"')
     art.pulses += art.line(outer, 'class="pulse" stroke-width="4"')
-    art.write(seats.along(source, target, RADIUS + 27), label, "rate", lift=12 if seats.low(source, target) else 0)
+    spare = -16 if seats.crowded else 0   # a long rate may reach past the middle of its currencies
+    art.write(seats.along(source, target, RADIUS + 27, spare, spare), label, "rate", lift=12 if seats.low(source, target) else 0)
 
     art.thin += art.line(seats.along(target, source, RADIUS - 9, seats.node + 7, seats.node + 12),
                          f'stroke-width="2" marker-end="url(#head{end})"')
@@ -289,7 +290,10 @@ def draw_moment(shapes, seats, quotes, path, fee, labelled):
         mark = trend_mark(by_pair[frozenset((source, target))])
         label = f"{escape(source)} {price(rates[(source, target)])}{mark}"
         if seats.turn(source, target):
-            draw_neighbours(art, source, target, label, f"{escape(target)} {price(rates[(target, source)])}")
+            back = price(rates[(target, source)])
+            if not seats.crowded or len(target + back) < 13:   # a longer one would not fit in its box
+                back = f"{escape(target)} {back}"
+            draw_neighbours(art, source, target, label, back)
         else:
             through += draw_across(art, source, target, label)[8:-8:6]
 
