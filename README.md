@@ -1,10 +1,18 @@
 # Currency Arbitrage Detector
 
-**[Open the demo](https://aria-math-dev.github.io/currency-arbitrage-detector/)** (simulated prices)
+**[Open the demo](https://aria-math-dev.github.io/currency-arbitrage-detector/)** (real prices, recorded)
 
 ![The trading screen: a loop opens, closes, and another one opens](docs/demo.gif)
 
-Finds loops of currency trades that end with more money than they started with, after the spread, fees and order size. It uses Bellman-Ford negative cycle detection.
+Finds loops of currency trades that end with more money than they started with, after the spread, fees and order size. It uses Bellman-Ford negative cycle detection, on real prices from three markets:
+
+| Market | Source | Currencies | How it arrives |
+|---|---|---|---|
+| Crypto | Binance | 17 | pushed, about 500 to 1,700 prices a second |
+| Forex | bank rates from TrueFX | 7: USD, EUR, GBP, JPY, CHF, CAD, AUD | asked every 3 seconds |
+| Rupee | CoinDCX, an Indian exchange | 13, with INR | asked every 3 seconds |
+
+None of them needs an account or a key.
 
 **Result:** the gaps are real, but you cannot collect them from here. In five minutes of live Binance prices at a 0.01% fee, 362 gaps promised at least one cent each, $12.75 together. Pretend trades with no delay collected $12.64. With 10 ms per order they lost $4.00, because the price was often gone halfway around. At a fee of 0.02% there were no loops at all, and an ordinary Binance account pays 0.1%.
 
@@ -17,16 +25,17 @@ On Windows, double-click `start.bat`. Or use the commands:
 ```
 python main.py build                         # optional: compile the C++ engine (needs g++)
 python main.py serve                         # trading screen and REST API on http://127.0.0.1:8000
-python main.py scan --source binance         # one live scan (also: forex, snapshot, sample)
+python main.py scan --source binance         # one live scan (also: forex, india)
 python main.py scan --source binance --depth # use deeper order book prices too
 python main.py watch --fee 0.0001 --minutes 5 # time every gap and pretend to trade it (needs build)
+python main.py record                        # record real prices for the public page (needs build)
 python main.py log --days 7 --every 5        # record live prices
 python main.py study                         # turn the recording into results on the screen
 python benchmark.py                          # speed measurements (needs g++)
 python -m unittest                           # tests
 ```
 
-`--fee 0.001` means 0.1% per trade. Without `build`, everything still works in Python, only slower. For live prices on the screen, open `http://127.0.0.1:8000/?source=binance`.
+`--fee 0.001` means 0.1% per trade. Without `build`, everything still works in Python, only slower. The screen opens on live Binance prices. Its menu has forex and the rupee.
 
 ## How it works
 
@@ -79,13 +88,15 @@ Five minutes of live Binance prices, 25 December 2026, 07:53 to 07:58 UTC: 514,6
 | 50 ms | 61 | 281 | 20 | 0 | −$12.50 |
 | 200 ms | 20 | 314 | 24 | 0 | −$21.69 |
 
-Three runs of five minutes, all that day. The market changes a lot, the answer does not:
+Five runs of five minutes, all that day. The market changes a lot, the answer does not:
 
 | Start, UTC | A loop pays at 0.01% | Gaps of a cent or more | 0 ms | 10 ms | 50 ms | 200 ms |
 |---|---|---|---|---|---|---|
 | 07:35 | 10.5% of the time | 37 | +$0.87 | −$0.22 | −$0.44 | −$0.55 |
 | 07:44 | 8.3% of the time | 27 | +$0.86 | −$0.46 | −$0.77 | −$1.33 |
 | 07:53 | 42.8% of the time | 362 | +$12.64 | −$4.00 | −$12.50 | −$21.69 |
+| 08:20 | 18.6% of the time | 23 | +$0.54 | −$1.46 | −$1.76 | −$1.98 |
+| 08:30 | | 193 | +$4.37 | −$0.94 | −$3.80 | −$5.56 |
 
 How a pretend trade works:
 
@@ -94,7 +105,9 @@ How a pretend trade works:
 - If a price is gone halfway, we sell what we are holding at the price of that moment and take the loss.
 - Binance's own order minimums and size steps apply.
 
-Fifteen minutes is a check, not a study. `log` and `study` exist to measure a week.
+**The other two markets**, recorded at 08:35 UTC. Forex: no loop paid even without a fee, because the banks' spreads are wider than any gap. Rupee: a loop always paid before fees, but none survived a fee above 0.18% per trade.
+
+Twenty-five minutes is a check, not a study. `log` and `study` exist to measure a week.
 
 ## Low latency engine
 
@@ -125,16 +138,19 @@ The first row is the best case: prices arrive back to back, so everything is sti
 
 | Request | Returns |
 |---|---|
-| `GET /arbitrage?source=binance&fee=0.001` | best loops |
+| `GET /arbitrage?source=india&fee=0.001` | best loops |
 | `POST /arbitrage` | best loops in your own quotes: `{"fee": 0, "quotes": [{"base", "quote", "bid", "ask"}]}` |
-| `GET /rates?source=binance` | the quotes in use |
+| `GET /rates?source=forex` | the quotes in use |
 | `GET /health` | status |
 
 Bad input returns 400. If Binance cannot be reached, 502.
 
 ## Limits
 
-- The demo opens on simulated forex, including the rupee, with planted loops and pretend money. It starts from real European Central Bank rates of 24 December 2026; every price after that is made up. Binance has no USD/INR pair, so INR appears only there. Real prices need `python main.py serve`.
+- The public page has no server, so it plays the last minute of a real recording and says when that was. Live prices need `python main.py serve`.
+- Banks do not trade forex at weekends and on some holidays. The screen then says how old the last price is.
+- TrueFX and CoinDCX send no order sizes, so for those markets only the percentage is known. On CoinDCX, pairs without INR come from Binance.
+- Stock indexes such as the Sensex are not here on purpose. A loop needs things that can be swapped for each other, and an index cannot.
 - Prices of different pairs arrive at slightly different moments, and Binance sends no timestamp with them. So some very short gaps may never have existed. The delayed pretend trades are the check on that.
 - Pretend trades use real prices and sizes, but only a real order can show who is first when two arrive together.
 - The low latency engine covers loops of up to 4 trades. Longer ones come from the slower search.
