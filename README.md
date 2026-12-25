@@ -70,7 +70,7 @@ Five minutes of live Binance prices, 25 December 2026, 06:50 to 06:55 UTC: 132,9
 | 200 ms | 17 | 69 | −$0.19 |
 | 1 second | 17 | 52 | −$0.47 |
 
-The median gap closed after 103 ms. This is five minutes of one day, so it is a check, not a study: another run of two minutes that morning had a loop paying 95.6% of the time. `log` and `study` exist to measure a week.
+The median gap closed after 103 ms. A second run ten minutes later said the same: +$0.46 at once, −$0.16 after 50 ms, over 111 gaps. That is ten minutes of one day, so it is a check, not a study: another run of two minutes that morning had a loop paying 95.6% of the time. `log` and `study` exist to measure a week.
 
 ## Low latency engine
 
