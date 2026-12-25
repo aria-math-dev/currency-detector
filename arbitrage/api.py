@@ -13,7 +13,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from arbitrage.detector import find_arbitrage
+from arbitrage.engine import find_arbitrage
 from arbitrage.graph import build_edges
 from arbitrage.page import (PAGE_END, error_page, get_moments, live_page, live_update,
                             middle_price, page_start)

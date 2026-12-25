@@ -6,7 +6,8 @@ import time
 from datetime import datetime, timezone
 
 from arbitrage.api import scan
-from arbitrage.detector import break_even_fee, reprice
+from arbitrage.detector import reprice
+from arbitrage.engine import break_even_fee
 from arbitrage.graph import build_edges
 from arbitrage.rates import RatesUnavailable, get_quotes
 

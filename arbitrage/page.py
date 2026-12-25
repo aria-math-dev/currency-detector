@@ -12,8 +12,8 @@ CSS shows each tick in turn. See turns().
 import math
 from html import escape
 
-from arbitrage.detector import (all_profitable_loops, break_even_fee, describe_loop,
-                                find_arbitrage, reprice)
+from arbitrage.detector import reprice
+from arbitrage.engine import break_even_fee, closest_loop, find_arbitrage
 from arbitrage.graph import build_edges
 from arbitrage.rates import get_quotes
 from arbitrage.simulate import MOMENTS, SERIES, STEPS, make_forex
@@ -343,7 +343,8 @@ def draw_fee_chart(path, quotes, limit):
     if path is None:
         return '<section class="chart"><h2>No loop pays, even without a fee</h2></section>'
     fees = [limit * 2 * step / 40 for step in range(41)]
-    values = [reprice(path, build_edges(quotes, fee)) for fee in fees]
+    # Rounded, and + 0.0 turns -0.0 into 0.0, so the break-even bar never flips its sign.
+    values = [round(reprice(path, build_edges(quotes, fee)), 9) + 0.0 for fee in fees]
     return draw_chart(f"Loop profit, fee 0 to {number(fees[-1] * 100, 3)}%", values,
                       [f"Fee {number(fee * 100, 3)}%:" for fee in fees], 4)
 
@@ -722,16 +723,16 @@ class Answer:
     """What the detector says about one tick."""
 
     def __init__(self, quotes, fee):
+        without_fee = build_edges(quotes)
         self.edges = build_edges(quotes, fee)
         self.loops = find_arbitrage(self.edges)
-        self.limit = break_even_fee(build_edges(quotes))
+        self.limit = break_even_fee(without_fee)
         # If nothing pays at this fee, use the closest fee-free loop, drawn in red.
         self.path = None
         if self.loops:
             self.path = self.loops[0]["path"]
         elif self.limit > 0:
-            cycles = [describe_loop(cycle) for cycle in all_profitable_loops(build_edges(quotes))]
-            self.path = max((loop["path"] for loop in cycles), key=lambda path: reprice(path, self.edges))
+            self.path = closest_loop(without_fee, fee)
 
 
 def draw_view(source, moments, fee, view_id, menu, controls, seats=None):

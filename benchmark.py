@@ -1,4 +1,4 @@
-"""Compare the C++ and Python detectors on the same markets.
+"""Compare the C++ and Python detectors, then measure the low latency engine.
 
 python benchmark.py        (needs g++)
 """
@@ -14,6 +14,9 @@ from arbitrage.detector import find_negative_cycle
 from arbitrage.graph import build_edges
 
 SOURCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cpp", "main.cpp")
+
+
+LATENCY = os.path.join(os.path.dirname(SOURCE), "latency.cpp")
 
 
 def compile_cpp(folder):
@@ -89,6 +92,10 @@ def main():
                 cpp_us = min(run_cpp(program, [edges], 100)[0][0] for _ in range(5))
                 print(f"{size:>10} {len(edges):>6} {'yes' if with_loop else 'no':>5} "
                       f"{python_us:>12,.1f} {cpp_us:>10,.2f} {python_us / cpp_us:>7,.0f}x")
+        print()
+        latency = os.path.join(folder, "latency")
+        subprocess.run(["g++", "-O3", "-march=native", "-std=c++17", "-o", latency, LATENCY], check=True)
+        subprocess.run([latency], check=True)
 
 
 if __name__ == "__main__":

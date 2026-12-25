@@ -1,0 +1,150 @@
+"""Runs the search in C++ when it has been built, and in Python when it has not.
+
+    python main.py build      compiles cpp/library.cpp (needs g++)
+
+Both give the same loops. detector.py is the version to read first.
+"""
+
+import ctypes
+import math
+import os
+import shutil
+import subprocess
+import sys
+
+from arbitrage import detector
+
+FOLDER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "cpp")
+SOURCES = [os.path.join(FOLDER, name) for name in ("library.cpp", "engine.h")]
+LIBRARY = os.path.join(FOLDER, "build", "engine.dll" if sys.platform == "win32" else "engine.so")
+MAX_TRADES = detector.MAX_TRADES
+
+
+def build():
+    if shutil.which("g++") is None:
+        raise RuntimeError("g++ is not installed, so the Python version will be used")
+    os.makedirs(os.path.dirname(LIBRARY), exist_ok=True)
+    command = ["g++", "-O3", "-march=native", "-std=c++17", "-shared", "-fPIC", "-o", LIBRARY, SOURCES[0]]
+    if sys.platform == "win32":
+        command.insert(1, "-static")   # so it runs without g++'s own DLL files
+    subprocess.run(command, check=True)
+
+
+def load():
+    """Return the C++ library, or None if it is missing, outdated or does not fit this Python."""
+    if not os.path.exists(LIBRARY):
+        return None
+    if any(os.path.getmtime(source) > os.path.getmtime(LIBRARY) for source in SOURCES):
+        return None
+    try:
+        library = ctypes.CDLL(LIBRARY)
+    except OSError:
+        return None
+    numbers, decimals = ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_double)
+    handle, whole, decimal = ctypes.c_void_p, ctypes.c_int, ctypes.c_double
+    for name, result, takes in [
+            ("engine_new", handle, [whole, whole, numbers, numbers]),
+            ("engine_free", None, [handle]),
+            ("engine_set", None, [handle, whole, decimals]),
+            ("engine_best", whole, [handle, whole, decimal, numbers, numbers]),
+            ("engine_break_even", decimal, [handle]),
+            ("engine_tick", whole, [handle, whole, decimal, decimals, numbers])]:
+        function = getattr(library, name)
+        function.restype, function.argtypes = result, takes
+    return library
+
+
+library = load()
+
+
+class Engine:
+    """The C++ engine for one set of trades. Rates can change, the trades cannot."""
+
+    def __init__(self, trades):
+        names = {}
+        for trade in trades:
+            for name in trade:
+                names.setdefault(name, len(names))
+        count = len(trades)
+        self.count = count
+        self.handle = library.engine_new(
+            len(names), count, (ctypes.c_int * count)(*(names[source] for source, _ in trades)),
+            (ctypes.c_int * count)(*(names[target] for _, target in trades)))
+        if not self.handle:
+            raise ValueError("this market is too large for the engine")
+
+    def __del__(self):
+        if getattr(self, "handle", None):
+            library.engine_free(self.handle)
+
+    def set(self, rates):
+        library.engine_set(self.handle, self.count, (ctypes.c_double * self.count)(*rates))
+
+    def best(self, want, cost=0.0):
+        """The best loops that pay, as lists of trade numbers."""
+        trades = (ctypes.c_int * (MAX_TRADES * want))()
+        lengths = (ctypes.c_int * want)()
+        found = library.engine_best(self.handle, want, cost, trades, lengths)
+        return [trades[MAX_TRADES * i:MAX_TRADES * i + lengths[i]] for i in range(found)]
+
+    def break_even(self):
+        return library.engine_break_even(self.handle)
+
+    def tick(self, trade, rate):
+        """One new rate: (weight of the best loop using this trade, its trade numbers)."""
+        weight = ctypes.c_double()
+        trades = (ctypes.c_int * MAX_TRADES)()
+        length = library.engine_tick(self.handle, trade, rate, ctypes.byref(weight), trades)
+        return weight.value, trades[:length]
+
+
+engines = {}   # trades -> Engine, because listing the loops is the slow part
+
+
+def prepare(edges):
+    """The engine for these edges with their rates set, and the edges it numbers."""
+    best = {}
+    for edge in edges:   # with several edges for one trade, only the best rate matters
+        trade = (edge.source, edge.target)
+        if trade not in best or edge.rate > best[trade].rate:
+            best[trade] = edge
+    key = tuple(best)
+    engine = engines.pop(key, None) or Engine(key)
+    while len(engines) >= 8:
+        del engines[next(iter(engines))]   # the one unused for longest
+    engines[key] = engine
+    chosen = list(best.values())
+    engine.set([edge.rate for edge in chosen])
+    return engine, chosen
+
+
+def find_arbitrage(edges, max_loops=5):
+    """Same answer as detector.find_arbitrage."""
+    if library is None or not edges:
+        return detector.find_arbitrage(edges, max_loops)
+    engine, chosen = prepare(edges)
+    loops = engine.best(max_loops)
+    if not loops:
+        return detector.find_arbitrage(edges, max_loops)   # perhaps a longer loop pays
+    return [detector.describe_loop([chosen[i] for i in loop]) for loop in loops]
+
+
+def break_even_fee(edges_without_fee):
+    """Same answer as detector.break_even_fee."""
+    if library is None or not edges_without_fee:
+        return detector.break_even_fee(edges_without_fee)
+    return prepare(edges_without_fee)[0].break_even()
+
+
+def closest_loop(edges_without_fee, fee):
+    """Of the loops that pay without a fee, the path that loses least with it, or None."""
+    cost = -math.log(1 - fee)
+    if library is not None and edges_without_fee:
+        engine, chosen = prepare(edges_without_fee)
+        loops = [[chosen[i] for i in loop] for loop in engine.best(1, cost)]
+    else:
+        loops = sorted(detector.all_profitable_loops(edges_without_fee),
+                       key=lambda loop: sum(edge.weight + cost for edge in loop))
+    if not loops:
+        return None
+    return [loops[0][0].source] + [edge.target for edge in loops[0]]

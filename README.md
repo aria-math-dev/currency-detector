@@ -8,21 +8,22 @@ Finds loops of currency trades that end with more money than they started with, 
 
 **Result so far:** in a five-minute live test on Binance, all 61 scans had a profitable loop before fees, and none had one after a 0.1% fee per trade. The best loop could survive a fee of 0.0265%.
 
-Python standard library only, plus a C++ version of the detector. No JavaScript.
+**C++** does the searching: 143 nanoseconds (median) from a new price to the best loop that uses it. **Python** downloads prices, draws the screen and studies the results, using only its standard library. No JavaScript.
 
 ## Run
 
 ```
+python main.py build                         # optional: compile the C++ engine (needs g++)
 python main.py serve                         # trading screen and REST API on http://127.0.0.1:8000
 python main.py scan --source binance         # one live scan (also: forex, snapshot, sample)
 python main.py scan --source binance --depth # use deeper order book prices too
 python main.py log --days 7 --every 5        # record live prices
 python main.py study                         # turn the recording into results on the screen
-python benchmark.py                          # C++ against Python (needs g++)
+python benchmark.py                          # speed measurements (needs g++)
 python -m unittest                           # tests
 ```
 
-`--fee 0.001` means 0.1% per trade. For live prices on the screen, open `http://127.0.0.1:8000/?source=binance`.
+`--fee 0.001` means 0.1% per trade. Without `build`, everything still works in Python, only slower. For live prices on the screen, open `http://127.0.0.1:8000/?source=binance`.
 
 ## How it works
 
@@ -40,7 +41,7 @@ Detection takes `O(V * E)` at worst, but stops at the first pass that finds a cy
 |---|---|
 | `arbitrage/graph.py` | quotes to edges |
 | `arbitrage/detector.py` | finds and ranks loops |
-| `cpp/detector.h` | the same detection in C++ |
+| `cpp/engine.h` | the low latency engine |
 
 ## Results
 
@@ -54,9 +55,22 @@ Five minutes of live Binance prices (24 Dec 2026, 19:05 to 19:10 UTC, about 97 p
 
 Five minutes is a check, not a study. `log` and `study` exist to measure a week.
 
-**Speed.** One detection among 200 currencies (39,800 edges) takes 9.2 ms in Python and 0.06 ms in C++ (2.1 GHz Xeon, `g++ -O2`, search only). Checking for a cycle after every pass, instead of always running V passes, cut the C++ time from 5.9 ms.
+## Low latency engine
 
-**Checked by:** brute force on 500 random markets for Python, and Python against C++ on 500 more. Every push also runs a live test against Binance.
+A new price can only change loops that use that trade. So `cpp/engine.h` lists every loop of up to 4 trades once, and after each price adds up only the loops that use it. The other trades of those loops sit side by side in memory, so it reads straight through. That part allocates no memory, takes no locks and makes no system calls.
+
+17 currencies, 97 pairs, 4,199 loops, one million simulated prices, 2.1 GHz Xeon cloud machine:
+
+| Nanoseconds per price | Median | 99% | 99.9% |
+|---|---|---|---|
+| Engine: best loop that uses this price | 143 | 203 | 455 |
+| Bellman-Ford in C++: does any loop exist | 333 | 765 | 1,108 |
+
+The times include about 22 ns for reading the clock. Listing the loops takes 0.3 ms, once.
+
+In the app, searching and ranking one full set of prices takes 0.05 ms with the engine and 7.9 ms in Python. The limit is now the network: prices are fetched every 2 seconds, so using this speed for real would need a streaming price feed.
+
+**Checked by:** brute force on 500 random markets for Python, Bellman-Ford in C++ against Python on 500, and the engine against Python on 300 markets and 400 single prices. Every push also runs a live test against Binance.
 
 ## REST API
 
@@ -73,6 +87,5 @@ Bad input returns 400. If Binance cannot be reached, 502.
 
 - The demo opens on simulated forex, including the rupee, with planted loops and pretend money. Binance has no USD/INR pair, so INR appears only there. Real prices need `python main.py serve`.
 - Prices are already a little old when they arrive, and can move between trades.
-- Every scan searches the whole graph again instead of only what changed.
 - Exchange minimum order sizes are not checked.
 - It detects. It does not trade.
