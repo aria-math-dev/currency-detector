@@ -15,9 +15,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from arbitrage.engine import find_arbitrage
+from arbitrage.formats import middle_price
 from arbitrage.graph import build_edges
 from arbitrage.page import (PAGE_END, error_page, get_moments, live_page, live_update,
-                            middle_price, page_start)
+                            page_start)
 from arbitrage.rates import RatesUnavailable, add_day_prices, add_history, get_quotes
 from arbitrage.stream import PriceStream
 

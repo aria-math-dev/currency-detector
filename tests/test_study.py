@@ -4,7 +4,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 from arbitrage.graph import build_edges
-from arbitrage.page import draw_proof, draw_study
+from arbitrage.panels import draw_proof, draw_study
 from arbitrage.rates import load_file
 from arbitrage.study import loop_lifetimes, study
 

@@ -6,8 +6,9 @@ from html.parser import HTMLParser
 from arbitrage import page as page_module
 from arbitrage.detector import find_arbitrage
 from arbitrage.graph import build_edges
-from arbitrage.page import (choose_names, day_change, draw_view, error_page, get_moments,
-                            live_page, live_update, number, price, saved_page, turns)
+from arbitrage.circle import choose_names
+from arbitrage.formats import day_change, number, price, turns
+from arbitrage.page import draw_view, error_page, get_moments, live_page, live_update, saved_page
 from arbitrage.rates import SOURCES, get_quotes, load_file
 from arbitrage.simulate import MOMENTS, STEPS, make_forex
 
