@@ -62,9 +62,10 @@ class StudyTests(unittest.TestCase):
     def test_proof_matches_the_detector(self):
         path = ["EUR", "GBP", "USD", "EUR"]
         edges = build_edges(load_file("sample"))
-        proof = draw_proof(path, edges, find_negative_cycle(edges))
+        proof = draw_proof(path, edges, find_negative_cycle(edges), -0.5)
         self.assertIn("so this is a negative cycle", proof)
         self.assertIn("+1.2076%", proof)
+        self.assertIn("so the same loop loses money", proof)
         total = float(re.search(r"The total is <b[^>]*>(\S+)</b>", proof)[1].replace("\u2212", "-"))
         self.assertAlmostEqual(total, -math.log(0.8699 * 1.2799 / 1.1001), places=6)
-        self.assertIn("loses money", draw_proof(path, build_edges(load_file("sample"), 0.01), None))
+        self.assertIn("loses money", draw_proof(path, build_edges(load_file("sample"), 0.01), None, -1.8))

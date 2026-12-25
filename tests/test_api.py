@@ -140,7 +140,7 @@ class ApiTests(unittest.TestCase):
 
         def draw(*parts):
             drawn.append(1)
-            return f'<div id="view{parts[1]}">LIVE</div>', None
+            return f'<div id="view{parts[1]}">LIVE</div>'
 
         def visit(_):
             with self.opener.open(url) as response:

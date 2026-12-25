@@ -10,16 +10,17 @@ record.py), and CSS shows each tick in turn. See turns().
 """
 
 import os
+from collections import deque
 from datetime import datetime, timezone
 from html import escape
 
 from arbitrage.circle import Shapes, draw_graph
 from arbitrage.detector import find_negative_cycle, reprice
 from arbitrage.engine import break_even_fee, loops_through, rank_loops
-from arbitrage.formats import MOMENTS, fee_name, turns
+from arbitrage.formats import MOMENTS, STEPS, fee_name, middle_price, turns
 from arbitrage.graph import build_edges
 from arbitrage.panels import (draw_fee_chart, draw_feed, draw_loops, draw_market_chart, draw_paper,
-                              draw_proof, draw_side, draw_study, draw_volume, pairs_in_loop, status_numbers)
+                              draw_proof, draw_side, draw_study, draw_tracks, status_numbers)
 from arbitrage.rates import get_quotes
 from arbitrage.record import load_recording, unpack
 from arbitrage.study import load_study
@@ -94,25 +95,65 @@ def feed_title(source, quotes):
     return title
 
 
-def draw_view(source, moments, fee, view_id, menu, controls, seats=None):
+class Past:
+    """What a screen remembers from one tick to the next."""
+
+    def __init__(self):
+        self.seats = None             # who sits where, so the circle keeps its order
+        self.pair = None              # the pair in the price chart
+        self.track = deque(maxlen=STEPS)   # (best gain, after real fees, price of the pair) per tick
+
+    def watch(self, quotes):
+        """The price of one well known pair, the same one all the time."""
+        prices = {f"{quote['base']}/{quote['quote']}": middle_price(quote) for quote in quotes}
+        if self.pair is None:
+            self.pair = next((pair for pair in ("BTC/USDT", "EUR/USD") if pair in prices), next(iter(prices)))
+        return prices.get(self.pair, self.track[-1][2] if self.track else 1.0)
+
+    def add(self, quotes, gain, real):
+        self.track.append((gain, real, self.watch(quotes)))
+
+
+def real_fee_of(source):
+    return REAL_FEES[RECORDED.get(source, source)]
+
+
+def past_of(source, fee):
+    """The ticks of a recording before the ones that the page plays. A live market starts with nothing."""
+    past = Past()
+    if source in RECORDED:
+        for quotes in unpack(load_recording()["markets"][RECORDED[source]], everything=True)[:-MOMENTS]:
+            best = rank_loops(build_edges(quotes, fee), 1)[0]
+            if best:
+                past.add(quotes, best[0]["profit_percent"],
+                         reprice(best[0]["path"], build_edges(quotes, real_fee_of(source))))
+    return past
+
+
+def draw_view(source, moments, fee, view_id, menu, controls, past=None):
     """One screen. moments is a list of ticks; with one tick, nothing changes."""
     quotes = moments[0]
-    answers = [Answer(tick, fee, REAL_FEES[RECORDED.get(source, source)]) for tick in moments]
+    past = past or Past()
+    answers = [Answer(tick, fee, real_fee_of(source)) for tick in moments]
     shapes = Shapes(view_id)
-    shapes.seats = seats
+    shapes.seats = past.seats
     graph = draw_graph(shapes, moments, answers, fee)
 
     fees = turns([draw_fee_chart(answer.path, tick, answer.limit) for tick, answer in zip(moments, answers)])
-    traded = [quotes[place] for place in pairs_in_loop(quotes, answers[0].path) or range(len(quotes))
-              if "history" in quotes[place]]
-    if len(traded) >= 2:
-        charts = draw_volume(traded[0]) + draw_volume(traded[1])
-    else:
-        charts = draw_market_chart(quotes) + fees
-        fees = ""
+    track = list(past.track)
+    for tick, answer in zip(moments, answers):
+        if answer.ranked:
+            past.add(tick, answer.ranked[0]["profit_percent"], answer.ranked[0]["real_percent"])
+            track.append(past.track[-1])
+    charts = ""
+    if track:
+        film = len(moments) > 1
+        charts = draw_tracks(track if film else track[-STEPS:], past.pair, fee, film)
+    past.seats = shapes.seats
     status = turns([f"<dl>{status_numbers(answer, tick, fee)}</dl>" for tick, answer in zip(moments, answers)])
     loops = turns([draw_loops(answer, tick) for tick, answer in zip(moments, answers)])
-    proof = turns([draw_proof(answer.path, answer.edges, answer.cycle) or "<section></section>" for answer in answers])
+    proof = turns([draw_proof(answer.path, answer.edges, answer.cycle, answer.ranked[0]["real_percent"])
+                   if answer.ranked else "<section></section>" for answer in answers])
     study = draw_study(load_study()) if source == "all" else ""
     if source == "recorded":
         study = draw_paper(load_recording()["paper"])
@@ -120,9 +161,9 @@ def draw_view(source, moments, fee, view_id, menu, controls, seats=None):
     return (f"{shapes_used}{menu}{draw_feed(moments, feed_title(source, quotes))}{draw_side(moments, answers, view_id)}<main>"
             f'<div class="charts" id="charts{view_id}">{charts}</div>'
             f'<div class="desk" id="desk{view_id}"><div class="status">{status}{controls}</div>{graph}</div>'
-            f'<div id="fees{view_id}">{fees}</div>'
+            f'<div class="charts two" id="fees{view_id}">{fees}{draw_market_chart(quotes)}</div>'
             f'<div class="loops" id="loops{view_id}" tabindex="0" aria-label="Loops">{loops}</div>'
-            f"{study}{proof}</main>"), shapes.seats
+            f"{study}{proof}</main>")
 
 
 def page_start(extra_head=""):
@@ -184,8 +225,8 @@ def saved_page():
             if other_fee == starts[other_source]:
                 on = " on" if other_source == source else ""
                 sources += f'<label class="pick{on}" for="v{k}">{SOURCES[other_source][0]}</label>'
-        view, _ = draw_view(source, get_moments(source), fee, i, source_menu(source, sources),
-                            HOLD + fee_menu(fee, fees))
+        view = draw_view(source, get_moments(source), fee, i, source_menu(source, sources),
+                         HOLD + fee_menu(fee, fees), past_of(source, fee))
         body += f'<div class="view" id="view{i}">{view}</div>'
     return f"{page_start()}<style>.view{{display:none}}{rules}</style>{radios}{body}{PAGE_END}"
 
@@ -207,15 +248,15 @@ def finished_page(source, moments, fee):
     hold = HOLD
     if source not in RECORDED:
         hold = f'<a class="hold" href="/?source={source}&amp;fee={fee:g}">Resume</a>'
-    view, _ = draw_view(source, moments, fee, 0, source_menu(source, source_links(source, fee)),
-                        hold + fee_menu(fee, fees))
+    view = draw_view(source, moments, fee, 0, source_menu(source, source_links(source, fee)),
+                     hold + fee_menu(fee, fees), past_of(source, fee))
     return f'{page_start()}<div class="view" id="view0">{view}</div>{PAGE_END}'
 
 
-def live_update(source, count, quotes, fee, seats, speed=0):
+def live_update(source, count, quotes, fee, past, speed=0):
     """The next screen of a page that is still loading. The server hides the one before.
 
-    Returns the HTML and who sits where, so the circle keeps its order.
+    past is the Past of this screen. This tick is added to it.
     """
     # A menu would close at every update, so this one opens while the mouse is over it.
     choices = "".join(f'<a class="hold{" on" if choice == fee else ""}" href="/?source={source}&amp;fee={choice:g}">'
@@ -226,8 +267,8 @@ def live_update(source, count, quotes, fee, seats, speed=0):
         choices = f'<span class="speed">{speed:,.0f} prices/s</span>{choices}'
     menu = (f'<div class="menu live"><a class="head" href="{pause}"><span class="burger"></span>'
             f'{SOURCES[source][0]}</a><div class="drop">{source_links(source, fee)}</div></div>')
-    view, seats = draw_view(source, [quotes], fee, count, menu, choices, seats)
-    return f'<div class="view flow" id="view{count}">{view}</div>', seats
+    view = draw_view(source, [quotes], fee, count, menu, choices, past)
+    return f'<div class="view flow" id="view{count}">{view}</div>'
 
 
 def error_page(error):

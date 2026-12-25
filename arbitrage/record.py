@@ -43,11 +43,11 @@ def pack(ticks):
     return market
 
 
-def unpack(market):
-    """The last MOMENTS ticks, each as a list of quotes."""
+def unpack(market, everything=False):
+    """The last MOMENTS ticks, each as a list of quotes. With everything, also the ones before."""
     ticks = market["ticks"]
     line = [[(tick[place][0] + tick[place][1]) / 2 for tick in ticks] for place in range(len(market["pairs"]))]
-    first = len(ticks) - MOMENTS
+    first = 0 if everything else len(ticks) - MOMENTS
     moments = []
     for now in range(first, len(ticks)):
         quotes = []

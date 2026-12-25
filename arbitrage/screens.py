@@ -8,7 +8,7 @@ import threading
 import time
 
 from arbitrage.formats import middle_price
-from arbitrage.page import live_update
+from arbitrage.page import Past, live_update
 from arbitrage.rates import RatesUnavailable
 
 MOST_SCREENS = 12      # different ones at the same time
@@ -33,7 +33,7 @@ class Screen(threading.Thread):
         self.wanted = time.monotonic()
 
     def run(self):
-        quotes, seats = [], None
+        quotes, past = [], Past()
         try:
             while time.monotonic() - self.wanted < IDLE_SECONDS:
                 before = {(quote["base"], quote["quote"]): middle_price(quote) for quote in quotes}
@@ -45,7 +45,7 @@ class Screen(threading.Thread):
                 else:   # otherwise keep showing the last prices and try again
                     for quote in quotes:
                         quote["last"] = before.get((quote["base"], quote["quote"]))
-                    html, seats = live_update(self.source, self.number + 1, quotes, self.fee, seats, self.get_speed())
+                    html = live_update(self.source, self.number + 1, quotes, self.fee, past, self.get_speed())
                     with self.news:
                         self.number += 1
                         self.html = html.encode()

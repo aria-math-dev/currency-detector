@@ -8,7 +8,7 @@ from arbitrage.engine import find_arbitrage
 from arbitrage.graph import build_edges
 from arbitrage.circle import choose_names
 from arbitrage.formats import day_change, number, price, turns
-from arbitrage.page import draw_view, error_page, finished_page, get_moments, live_update, saved_page
+from arbitrage.page import Past, draw_view, error_page, finished_page, get_moments, live_update, saved_page
 from arbitrage.rates import load_file
 from arbitrage.record import RECORDING, pack, unpack
 from tests.made_up import MOMENTS, STEPS, make_forex, make_recording
@@ -32,7 +32,7 @@ def make_recording_quotes():
 
 
 def view(quotes, fee):
-    return draw_view("all", [quotes], fee, 0, "", "")[0]
+    return draw_view("all", [quotes], fee, 0, "", "")
 
 
 @unittest.skipIf(not os.path.exists(RECORDING), "nothing has been recorded yet")
@@ -83,7 +83,7 @@ class PageTests(unittest.TestCase):
         quotes = make_forex(14)
         self.assertEqual(find_arbitrage(build_edges(quotes)), [])
         screen = finished_page("all", [quotes], 0)
-        self.assertIn('<dt>Best Loop before fees</dt><dd><span class="down">', screen)
+        self.assertIn('<dt>Before fees</dt><dd><span class="down">', screen)
         self.assertIn("--tone:var(--down)", screen)
 
     def test_no_loop_at_all(self):
@@ -111,7 +111,7 @@ class PageTests(unittest.TestCase):
         quotes = load_file("snapshot")
         best = find_arbitrage(build_edges(quotes))[0]
         self.assertIn("USDT", best["path"])
-        self.assertRegex(view(quotes, 0), r'<dt>Best Loop before fees</dt><dd><span class="up">\+\d+\.\d+%</span> \(<span class="up">\+\$0\.\d+')
+        self.assertRegex(view(quotes, 0), r'<dt>Before fees</dt><dd><span class="up">\+\d+\.\d+%</span> \(<span class="up">\+\$0\.\d+')
 
     def test_recording_survives_packing(self):
         ticks = [make_forex(0)] * STEPS + [make_forex(moment) for moment in range(MOMENTS)]
@@ -183,15 +183,35 @@ class PageTests(unittest.TestCase):
         self.assertEqual(turns(["same", "same"]), "same")
         self.assertEqual(turns(["a", "b"]).count("--i:"), 2)
 
-    def test_live_update_keeps_the_seats(self):
-        quotes = load_file("snapshot")
-        first, seats = live_update("all", 0, quotes, 0, None)
+    def test_live_updates_keep_the_seats_and_move_the_charts(self):
+        quotes, past = load_file("snapshot"), Past()
+        first = live_update("all", 0, quotes, 0, past)
+        seats = past.seats
         self.assertNotIn("<style>", first)
         for quote in quotes:
-            quote["last"] = quote["bid"] * 0.99
-        second, again = live_update("all", 1, quotes, 0.001, seats)
+            quote["last"] = quote["bid"]
+            if (quote["base"], quote["quote"]) == ("BTC", "USDT"):   # a small move, so no loop pays
+                quote["bid"], quote["ask"] = quote["bid"] * 1.0002, quote["ask"] * 1.0002
+        second = live_update("all", 1, quotes, 0.001, past)
         self.assertIn(' rise"', second)
-        self.assertEqual(seats, again)
+        self.assertEqual(seats, past.seats)
+        self.assertEqual([len(past.track), past.pair], [2, "BTC/USDT"])
+        (gain, _, before), (loss, real, now) = past.track
+        self.assertGreater(gain, 0)
+        self.assertEqual(loss, real)
+        self.assertLess(loss, 0)
+        self.assertAlmostEqual(now / before, 1.0002)
+        chart = second.split("change per tick")[1].split("</section>")[0]
+        self.assertEqual(chart.count("<i "), STEPS)
+        self.assertIn("+0.020%", chart)
+
+    def test_charts_of_a_recording_slide(self):
+        screen = finished_page("recorded", get_moments("recorded"), 0)
+        charts = screen.split('id="charts0"')[1].split('id="desk0"')[0]
+        self.assertEqual(charts.count('class="strip"'), 3)
+        self.assertEqual(charts.count("<i "), 3 * (STEPS + MOMENTS - 1))
+        after = charts.split("after real fees")[1].split("</section>")[0]
+        self.assertIn("var(--bar-down)", after)
 
     def test_text_is_escaped(self):
         self.assertNotIn("<b>x", error_page("<b>x"))

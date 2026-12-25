@@ -136,30 +136,12 @@ def draw_feed(moments, title):
 
 # ---------- bar charts
 
-def short(value):
-    for size, letter in ((1e9, "B"), (1e6, "M"), (1e3, "K")):
-        if value >= size:
-            return number(value / size, 3) + letter
-    return number(value, 3)
+def draw_chart(title, values, names, digits, film=False):
+    """Green bars up from zero, red bars down from zero.
 
-
-def draw_volume(quote):
-    """Traded value over time. Green when the price rose in that step, red when it fell."""
-    name = f"{quote['base']}/{quote['quote']}"
-    close, volume = quote["history"]["close"], quote["history"]["volume"]
-    top = max(volume) or 1
-    bars = ""
-    for i, value in enumerate(volume):
-        tone = "up" if i == 0 or close[i] >= close[i - 1] else "down"
-        bars += f'<i><b style="bottom:0;height:{100 * value / top:.0f}%;background:var(--bar-{tone})"></b></i>'
-    return (f'<section class="chart"><h2>{escape(name)} volume, last 30 hours</h2>'
-            f'<div class="plot"><div class="bars" aria-hidden="true">{bars}</div>'
-            f'<div class="axis"><span>{short(top)}</span><span>{short(top / 2)}</span><span>0</span></div>'
-            f"</div></section>")
-
-
-def draw_chart(title, values, names, digits):
-    """Green bars up from zero, red bars down from zero."""
+    film: values holds the last STEPS ticks and then the MOMENTS that the page
+    plays, and the bars slide left as those ticks pass.
+    """
     top = max(max(values), 0)
     bottom = min(min(values), 0)
     size = (top - bottom) or 1
@@ -170,9 +152,28 @@ def draw_chart(title, values, names, digits):
         start = zero - height if value > 0 else zero
         bars += (f'<i title="{escape(name)} {percent(value, digits)}"><b style="top:{start:.1f}%;'
                  f'height:{height:.1f}%;background:var(--bar-{colour(value)})"></b></i>')
+    if film:
+        bars = (f'<div class="strip" style="--wide:{100 * len(values) / STEPS:.2f}%;'
+                f'--go:{-100 * MOMENTS / len(values):.3f}%">{bars}</div>')
     axis = f"<span>{percent(top, digits)}</span><span>{percent(bottom, digits)}</span>"
     return (f'<section class="chart"><h2>{title}</h2><div class="plot"><div class="bars" '
             f'aria-hidden="true">{bars}</div><div class="axis">{axis}</div></div></section>')
+
+
+def draw_tracks(track, pair, fee, film):
+    """Three charts that move with every tick. track: (gain, gain after real fees, price) per tick, oldest first."""
+    gains, real, prices = zip(*track)
+    changes = [0.0] + [(now / before - 1) * 100 for before, now in zip(prices, prices[1:])]
+    title = "Best loop, before fees" if fee == 0 else f"Best loop, fee {number(fee * 100, 3)}%"
+    empty = 0 if film else max(0, STEPS - len(track))   # a live page starts empty and fills up from the right
+    charts = ""
+    for name, values, digits in ((title, gains, 3), ("Best loop, after real fees", real, 3),
+                                 (f"{pair}, change per tick", changes, 3)):
+        values = [0.0] * empty + list(values)
+        if film:
+            values = values[1:]   # so the newest bar on the right is the tick on the screen
+        charts += draw_chart(name, values, [""] * len(values), digits, film)
+    return charts
 
 
 def draw_market_chart(quotes):
@@ -216,7 +217,7 @@ def draw_money(value):
 
 
 def status_numbers(answer, quotes, fee):
-    title = "Best Loop" if fee > 0 else "Best Loop before fees"
+    title = "Best Loop" if fee > 0 else "Before fees"
     if not answer.ranked:
         numbers = [(title, "none")]
     else:
@@ -239,7 +240,7 @@ def draw_loop_rows(loops, quotes):
         now, real = (in_dollars(loop, loop[name], quotes) for name in ("profit_percent", "real_percent"))
         for name, money in (("profit_percent", now), ("real_percent", real)):
             gain = loop[name]
-            rows += f'<td class="{colour(gain)}">{percent(gain)}<td>{draw_money(money[1]) if money else "not known"}'
+            rows += f'<td class="{colour(gain)}">{percent(gain)}' + (f" ({draw_money(money[1])})" if money else "")
         rows += f"<td>{'$' + cash(now[0]) if now else 'not known'}"
     return rows
 
@@ -254,10 +255,10 @@ def draw_loops(answer, quotes):
         title += f" (of loops with up to {answer.finished} trades)"
     rows = draw_loop_rows(answer.ranked, quotes)
     if answer.rupee:
-        rows += ('<tr><td class="way" colspan="6">Best loops of 3 trades through the rupee'
+        rows += ('<tr><td class="way" colspan="4">Best loops of 3 trades through the rupee'
                  + draw_loop_rows(answer.rupee, quotes))
-    return (f"<h2>{title}</h2><table><tr><th>Trades<th>At the chosen fee<th>Profit or loss<th>After real fees"
-            f"<th>Profit or loss<th>Most in{rows}</table>")
+    return (f"<h2>{title}</h2><table><tr><th>Trades<th>At the chosen fee<th>After real fees"
+            f"<th>Most in{rows}</table>")
 
 
 def draw_verdict(cycle):
@@ -270,7 +271,7 @@ def draw_verdict(cycle):
             f"{escape(' > '.join(path))} ({gain}); the table above has the best ones")
 
 
-def draw_proof(path, edges, cycle):
+def draw_proof(path, edges, cycle, real_percent):
     """The sum Bellman-Ford does: a loop pays when its weights add up to less than zero."""
     if path is None:
         return ""
@@ -294,6 +295,9 @@ def draw_proof(path, edges, cycle):
             f'<p class="note">The total is <b class="{colour(-total)}">{signed(total)}</b>, {verdict}. '
             f"Turned back into money: e<sup>{signed(-total)}</sup> &minus; 1 = "
             f"{percent((math.exp(-total) - 1) * 100)}.</p>"
+            f'<p class="note">With real fees the total is {signed(-math.log1p(real_percent / 100))}, so the same loop '
+            f'{"still pays" if real_percent > 0 else "loses money"}: <b class="{colour(real_percent)}">'
+            f'{percent(real_percent)}</b>.</p>'
             f'<p class="note">Bellman-Ford, checking all {len(edges)} trades: {draw_verdict(cycle)}.</p></section>')
 
 
