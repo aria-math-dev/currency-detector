@@ -114,7 +114,8 @@ class StreamTests(unittest.TestCase):
         server = self.serve([frame(b"", kind=9), 0.05, frame(b"", kind=9), 1.0])
         clock = iter(range(0, 10_000, 40))   # every look at the clock is 40 seconds later
         with patch("arbitrage.stream.fetch_binance", side_effect=lambda: fresh()), \
-                patch("arbitrage.stream.time.monotonic", side_effect=lambda: next(clock)):
+                patch("arbitrage.stream.time", wraps=time) as fake:
+            fake.monotonic.side_effect = lambda: next(clock)
             with self.assertRaisesRegex(ConnectionError, "no prices are coming"):
                 PriceStream(server.url).follow()
 
@@ -168,7 +169,9 @@ class WatchTests(unittest.TestCase):
         self.assertEqual([row["seen_to_close"] for row in rows], ["no"])
 
     def test_looking_now_and_then(self):
-        with patch("arbitrage.watch.time.monotonic", side_effect=[0, 0, 6, 6, 16, 16, 17]):
+        # Only this module's clock: a stream of another test may still look at the real one.
+        with patch("arbitrage.watch.time", wraps=time) as clock:
+            clock.monotonic.side_effect = [0, 0, 6, 6, 16, 16, 17]
             watcher = Watcher(0, lambda row: None)
             watcher.reset(fresh())                          # looks are due at 5, 10, 15, ...
             watcher.on_price(0, q("A", "B", 1.05, 1.06))    # at 6: the look at 5 saw no gap

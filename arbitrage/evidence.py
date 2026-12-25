@@ -4,11 +4,13 @@
                                 result to evidence/runs.csv and evidence/gaps.csv
     python main.py evidence     turns those files into evidence/README.md
 
-.github/workflows/evidence.yml runs both every hour, on the branch "evidence".
+.github/workflows/evidence.yml runs both every half hour, on the branch "evidence".
 """
 
 import csv
+import math
 import os
+import statistics
 from collections import OrderedDict
 from datetime import datetime, timezone
 
@@ -20,6 +22,7 @@ from arbitrage.stream import PriceStream
 from arbitrage.watch import watch
 
 FEE = 0.0001
+ENOUGH = 10     # samples before an average means anything
 RUN_COLUMNS = ["time_utc", "seconds", "prices", "percent_open", "gaps", "delay_here_ms",
                "best_fee_rupee_percent", "best_fee_forex_percent"]
 WAYS = {"by_one": "one order after the other", "at_once": "all orders at once"}
@@ -113,7 +116,9 @@ def conclude(folder):
             "## Could you have taken the money?\n",
             f"{len(gaps):,} gaps promised at least one cent each, "
             f"{sum(float(gap['promised']) for gap in gaps):,.2f} dollars together.\n",
-            "| Orders | Delay | Gaps traded | Dollars | Samples that made money |\n|---|---|---|---|---|"]
+            "| Orders | Delay | Gaps traded | Dollars | Samples that made money | Average per sample (95% range) |\n"
+            "|---|---|---|---|---|---|"]
+    samples = by_sample(runs, gaps)
     delays = sorted(float(run["delay_here_ms"]) for run in runs)
     here = f"{delays[len(delays) // 2]:.0f} ms, measured from the computer that took the samples"
     names = {column: (WAYS[column[:column.rindex('_')]], here if column.endswith("here")
@@ -121,7 +126,8 @@ def conclude(folder):
     for column in RESULTS:
         dollars, count = total(gaps, column)
         text.append(f"| {' | '.join(names[column])} | {count:,} | {money(dollars)} | "
-                    f"{good_samples(runs, gaps, column)} of {len(runs)} |")
+                    f"{sum(total(sample, column)[0] > 0 for sample in samples)} of {len(runs)} | "
+                    f"{average(samples, column)} |")
 
     text.append("\n## Would better rules help?\n\nThe rules (least promise, most trades in a loop) that did best on "
                 "the first half of the gaps, tried on the second half, which they had not seen:\n")
@@ -142,6 +148,15 @@ def conclude(folder):
             longest = "any length" if choice[1] == 99 else f"up to {choice[1]} trades"
             text.append(f"| {name} | at least ${choice[0]:g}, {longest} | {money(first[0])} ({first[1]} gaps) | "
                         f"{money(second[0])} ({second[1]} gaps) |")
+    text.append("\n## A trader who knows when to stay out\n\nBefore each sample it picks the rules that earned most in "
+                "all samples before it. If nothing earned, it does not trade, and loses nothing.\n\n"
+                "| Orders | Delay | Trading every gap | Trading only when the past says so | Samples it traded in |\n"
+                "|---|---|---|---|---|")
+    for column in RESULTS:
+        if not column.endswith("_0"):
+            dollars, traded = careful(samples, column)
+            text.append(f"| {' | '.join(names[column])} | {money(total(gaps, column)[0])} | {money(dollars)} | "
+                        f"{traded} of {len(runs)} |")
     for column, name in (("best_fee_rupee_percent", "rupee and Binance together"), ("best_fee_forex_percent", "forex")):
         fees = [float(run[column]) for run in runs if run[column]]
         if fees:
@@ -150,11 +165,37 @@ def conclude(folder):
     return "\n".join(text) + "\n"
 
 
-def good_samples(runs, gaps, column):
-    """In how many samples did the trades add up to a profit?"""
-    good, place = 0, 0
+def by_sample(runs, gaps):
+    """The gaps of each sample. They were written in the same order as the samples."""
+    samples, place = [], 0
     for run in runs:
-        mine = gaps[place:place + int(run["gaps"])]
+        samples.append(gaps[place:place + int(run["gaps"])])
         place += int(run["gaps"])
-        good += total(mine, column)[0] > 0
-    return good
+    return samples
+
+
+def average(samples, column):
+    """What one sample made on average, and between what limits the true average lies (95% sure)."""
+    if len(samples) < ENOUGH:
+        return f"needs {ENOUGH} samples"
+    results = [total(sample, column)[0] for sample in samples]
+    middle = statistics.mean(results)
+    width = 1.96 * statistics.stdev(results) / math.sqrt(len(results))
+    return f"{money(middle)} ({money(middle - width)} to {money(middle + width)})"
+
+
+def careful(samples, column):
+    """(dollars, samples traded) of a trader who only uses what it could have known.
+
+    Before each sample it picks the rules that earned most in all samples before
+    it. If none of them earned anything, it stays out and loses nothing.
+    """
+    dollars, traded, past = 0, 0, []
+    for sample in samples:
+        choice = best_choice(past, column)
+        if total(past, column, *choice)[0] > 0:
+            earned, count = total(sample, column, *choice)
+            dollars += earned
+            traded += count > 0
+        past = past + sample
+    return dollars, traded

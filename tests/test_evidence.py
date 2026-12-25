@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 from arbitrage import evidence
-from arbitrage.evidence import GAP_COLUMNS, RUN_COLUMNS, add_rows, best_choice, conclude, gap_rows, total
+from arbitrage.evidence import GAP_COLUMNS, RUN_COLUMNS, add_rows, average, best_choice, careful, conclude, gap_rows, total
 from arbitrage.paper import PaperTrader
 from tests.test_paper import PATH, market
 
@@ -60,7 +60,19 @@ class EvidenceTests(unittest.TestCase):
         self.assertIn("| 91 ms, measured from the computer that took the samples | 80 |", text)
         self.assertIn("| +7.00 (7 gaps) | \u221240.00 (40 gaps) |", text)
         self.assertIn("rupee and Binance together: 0.2% (median 0.2%, 2 samples)", text)
-        self.assertIn("2 of 3 |", text)
+        self.assertIn("2 of 3 | needs 10 samples |", text)
+
+    def test_careful_trader_only_uses_the_past(self):
+        bad, good = text_rows([gap(0.02, 3, -1)] * 5), text_rows([gap(0.02, 3, 2)] * 5)
+        self.assertEqual(careful([bad, bad, bad], "by_one_10"), (0, 0))       # never a reason to trade
+        # +10 seen, so it trades and loses 5. Still +5 seen, so once more. Then nothing is left to trust.
+        self.assertEqual(careful([good, bad, bad, bad, bad], "by_one_10"), (-10, 2))
+        self.assertEqual(careful([good, good], "by_one_10"), (10, 1))         # the first one is never traded
+
+    def test_average_needs_enough_samples(self):
+        samples = [text_rows([gap(0.02, 3, dollars)]) for dollars in (-1, -3)] * 5
+        self.assertEqual(average(samples[:9], "by_one_10"), "needs 10 samples")
+        self.assertEqual(average(samples, "by_one_10"), "\u22122.00 (\u22122.65 to \u22121.35)")
 
     def test_no_rule_earns_anything(self):
         with tempfile.TemporaryDirectory() as folder:
