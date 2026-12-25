@@ -142,7 +142,7 @@ class PriceStream:
                 self.follow()
             except (OSError, ValueError, KeyError, TypeError, RatesUnavailable) as error:
                 if not self.stopped:
-                    print(f"Price stream: {error}. Trying again in {wait} seconds.")
+                    print(f"Price stream: {type(error).__name__}: {error}. Trying again in {wait} seconds.", flush=True)
             self.connected = False
             if time.monotonic() - began > 60:
                 wait = 2   # it worked for a while, so this is a new problem
