@@ -19,7 +19,7 @@ from arbitrage.detector import find_negative_cycle, reprice
 from arbitrage.engine import break_even_fee, loops_through, rank_loops
 from arbitrage.formats import MOMENTS, STEPS, fee_name, middle_price, turns
 from arbitrage.graph import build_edges
-from arbitrage.panels import (draw_fee_chart, draw_feed, draw_loops, draw_market_chart, draw_paper,
+from arbitrage.panels import (draw_fee_chart, draw_feed, draw_key, draw_loops, draw_market_chart, draw_paper,
                               draw_proof, draw_side, draw_study, draw_tracks, status_numbers)
 from arbitrage.rates import get_quotes
 from arbitrage.record import load_recording, unpack
@@ -74,6 +74,12 @@ class Answer:
         real_edges = build_edges(quotes, real_fee)
         for loop in self.ranked + self.rupee:
             loop["real_percent"] = reprice(loop["path"], real_edges)
+        # The best that is left if real fees are counted from the start. Often another, shorter loop.
+        self.real = next(iter(rank_loops(real_edges, 1)[0]), None)
+        self.real_edges = real_edges
+        best = self.ranked[0] if self.ranked else None
+        if best and self.real["path"] == best["path"] and self.real["profit_percent"] == best["profit_percent"]:
+            self.real = None   # the same loop with the same result, as in forex: one is enough
 
 
 def clock(seconds):
@@ -137,7 +143,7 @@ def draw_view(source, moments, fee, view_id, menu, controls, past=None):
     answers = [Answer(tick, fee, real_fee_of(source)) for tick in moments]
     shapes = Shapes(view_id)
     shapes.seats = past.seats
-    graph = draw_graph(shapes, moments, answers, fee)
+    graph = draw_graph(shapes, moments, answers)
 
     fees = turns([draw_fee_chart(answer.path, tick, answer.limit) for tick, answer in zip(moments, answers)])
     track = list(past.track)
@@ -151,6 +157,7 @@ def draw_view(source, moments, fee, view_id, menu, controls, past=None):
         charts = draw_tracks(track if film else track[-STEPS:], past.pair, fee, film)
     past.seats = shapes.seats
     status = turns([f"<dl>{status_numbers(answer, tick, fee)}</dl>" for tick, answer in zip(moments, answers)])
+    key = turns([draw_key(answer, tick, fee) for tick, answer in zip(moments, answers)])
     loops = turns([draw_loops(answer, tick) for tick, answer in zip(moments, answers)])
     proof = turns([draw_proof(answer.path, answer.edges, answer.cycle, answer.ranked[0]["real_percent"])
                    if answer.ranked else "<section></section>" for answer in answers])
@@ -160,7 +167,7 @@ def draw_view(source, moments, fee, view_id, menu, controls, past=None):
     shapes_used = shapes.draw()
     return (f"{shapes_used}{menu}{draw_feed(moments, feed_title(source, quotes))}{draw_side(moments, answers, view_id)}<main>"
             f'<div class="charts" id="charts{view_id}">{charts}</div>'
-            f'<div class="desk" id="desk{view_id}"><div class="status">{status}{controls}</div>{graph}</div>'
+            f'<div class="desk" id="desk{view_id}"><div class="status">{status}{controls}</div>{key}{graph}</div>'
             f'<div class="charts two" id="fees{view_id}">{fees}{draw_market_chart(quotes)}</div>'
             f'<div class="loops" id="loops{view_id}" tabindex="0" aria-label="Loops">{loops}</div>'
             f"{study}{proof}</main>")

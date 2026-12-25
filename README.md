@@ -14,7 +14,7 @@ Finds loops of currency trades that end with more money than they started with, 
 
 None of them needs an account or a key.
 
-**Result:** the gaps are real, but you cannot collect them from here. In ten minutes of live Binance prices at a 0.01% fee, 214 gaps promised at least one cent each, $5.84 together. Pretend trades with no delay collected $5.81. With 10 ms per order they lost $2.18, because the price was often gone halfway around. No loop in that time would have survived a fee of 0.04% per trade, and an ordinary Binance account pays 0.1%. So the screen shows both: what a loop earns before fees, and what the same loop loses after them.
+**Result:** the gaps are real, but you cannot collect them from here. In ten minutes of live Binance prices at a 0.01% fee, 214 gaps promised at least one cent each, $5.84 together. Pretend trades with no delay collected $5.81. With 10 ms per order they lost $2.18, because the price was often gone halfway around. No loop in that time would have survived a fee of 0.04% per trade, and an ordinary Binance account pays 0.1%. So the map shows both: solid for the best loop at the chosen fee, dashed for the best one with real fees, green for a profit and red for a loss.
 
 **C++** does the searching: about 0.2 microseconds from a new price to the best loop of up to 4 trades that uses it, and about 40 for the best loops of any length. **Python** downloads prices, draws the screen and studies the results, using only its standard library. No JavaScript.
 
@@ -90,8 +90,10 @@ Five minutes of live Binance prices, 25 December 2026, 07:53 to 07:58 UTC: 514,6
 | | | | all at once | +0.89 | −2.29 | −3.62 | −4.49 |
 | 10:17 | 10 | 214 | one after the other | +5.81 | −2.18 | −5.47 | −7.40 |
 | | | | all at once | +5.84 | −7.27 | −14.02 | −18.96 |
+| 10:29 | 5 | 490 | one after the other | +18.45 | −0.68 | −8.07 | −13.86 |
+| | | | all at once | +18.46 | −6.36 | −19.81 | −35.05 |
 
-The two runs came from different machines and partly overlap. Sending all orders at once is faster, but it loses more: when one price is gone, the other trades have already been made.
+The first two runs came from different machines and partly overlap. Two more checks went the same way, with one exception: in one minute at about 10:30, orders 101 ms late earned $0.09. Probably luck: 10, 50 and 200 ms all lost in that same minute. Sending all orders at once is faster, but it loses more: when one price is gone, the other trades have already been made.
 
 Earlier runs that day had the same signs. Their amounts are left out, because the pretend trader then sold stuck coins by the first way it found, and lost more than it had to. Now it takes the cheapest one.
 

@@ -168,7 +168,7 @@ def draw_tracks(track, pair, fee, film):
     title = f"Best loop, {fee_words(fee)}"
     empty = 0 if film else max(0, STEPS - len(track))   # a live page starts empty and fills up from the right
     charts = ""
-    for name, values, digits in ((title, gains, 3), ("Best loop, real fees", real, 3),
+    for name, values, digits in ((title, gains, 3), ("Same loop, real fees", real, 3),
                                  (f"{pair}, change per tick", changes, 3)):
         values = [0.0] * empty + list(values)
         if film:
@@ -201,7 +201,7 @@ def draw_fee_chart(path, quotes, limit):
 # ---------- tables and numbers
 
 def cash(value):
-    return f"{value:,.2f}" if value >= 1 else f"{value:.4f}"
+    return f"{value:,.{0 if value >= 1000 else 2 if value >= 1 else 4}f}"
 
 
 def in_dollars(loop, percent_gain, quotes):
@@ -236,6 +236,22 @@ def status_numbers(answer, quotes, fee):
             numbers.append(("Most In", f"${cash(money[0])}"))
     numbers.append(("Break-even", number(answer.limit * 100, 3) + "%"))
     return "".join(f"<div><dt>{name}</dt><dd>{value}</dd></div>" for name, value in numbers)
+
+
+def draw_key(answer, quotes, fee):
+    """What the two loops on the map are: the best at the chosen fee, and the best with real fees."""
+    if not answer.ranked:
+        return ""
+    parts = [("", f"Best loop, {fee_words(fee)}", answer.ranked[0])]
+    if answer.real:
+        parts.append((" dashed", "Best loop, real fees", answer.real))
+    key = ""
+    for kind, name, loop in parts:
+        gain = loop["profit_percent"]
+        key += (f'<span><i class="{colour(gain)}{kind}"></i>{name}: <b class="{colour(gain)}">'
+                f"{'profit' if gain > 0 else 'loss'} {percent(gain, 3)}</b> "
+                f"({draw_gain(gain, in_dollars(loop, gain, quotes))})</span>")
+    return f'<div class="key">{key}</div>'
 
 
 def draw_loop_rows(loops, quotes):

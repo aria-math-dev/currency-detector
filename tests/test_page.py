@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from arbitrage.engine import find_arbitrage
 from arbitrage.graph import build_edges
-from arbitrage.circle import choose_names
+from arbitrage.circle import choose_names, spread_out
 from arbitrage.formats import day_change, number, price, turns
 from arbitrage.page import Past, draw_view, error_page, finished_page, get_moments, live_update, saved_page
 from arbitrage.rates import load_file
@@ -85,6 +85,22 @@ class PageTests(unittest.TestCase):
         screen = finished_page("all", [quotes], 0)
         self.assertIn('<dt>Loss, no fee</dt><dd><span class="down">', screen)
         self.assertIn("--tone:var(--down)", screen)
+
+    def test_the_map_shows_profit_and_loss_together(self):
+        screen = view(load_file("snapshot"), 0)
+        self.assertRegex(screen, r'Best loop, no fee: <b class="up">profit \+')
+        self.assertRegex(screen, r'Best loop, real fees: <b class="down">loss \u2212')
+        second = screen.split('class="glow real"')[1].split("</g>")[0]
+        self.assertIn('stroke="var(--down)"', second)
+        self.assertGreaterEqual(second.count("stroke-dasharray"), 3)
+        self.assertNotIn('class="glow real"', view(load_file("snapshot"), 0.001))   # the same loop twice
+
+    def test_short_loops_are_spread_out(self):
+        names = [str(i) for i in range(18)]
+        seats = spread_out(names, 3)
+        self.assertEqual(sorted(seats), sorted(names))
+        places = [seats.index(name) for name in "012"]
+        self.assertEqual(places, [1, 7, 13])
 
     def test_no_loop_at_all(self):
         quotes = [{"base": "A", "quote": "B", "bid": 1, "ask": 1.1}]
@@ -210,7 +226,7 @@ class PageTests(unittest.TestCase):
         charts = screen.split('id="charts0"')[1].split('id="desk0"')[0]
         self.assertEqual(charts.count('class="strip"'), 3)
         self.assertEqual(charts.count("<i "), 3 * (STEPS + MOMENTS - 1))
-        after = charts.split("Best loop, real fees")[1].split("</section>")[0]
+        after = charts.split("Same loop, real fees")[1].split("</section>")[0]
         self.assertIn("var(--bar-down)", after)
 
     def test_text_is_escaped(self):

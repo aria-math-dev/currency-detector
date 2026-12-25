@@ -5,10 +5,9 @@ from html import escape
 
 from arbitrage.detector import reprice
 from arbitrage.formats import colour, day_change, price
-from arbitrage.graph import build_edges
 
 CROWDED = 10    # with more currencies than this, smaller circles and not every pair gets a label
-LABELS = 10     # how many pairs outside the loop get one then
+LABELS = 6      # how many pairs outside the loop get one then
 CENTRE = (480, 412)
 RADIUS = 318
 
@@ -84,6 +83,14 @@ def choose_names(quotes, loop):
     return loop[-1:] + loop[:-1] + others
 
 
+def spread_out(names, first):
+    """Seat the first few evenly around the circle. Side by side, a short loop would be a tangle."""
+    seats, others = [None] * len(names), names[first:]
+    for i, name in enumerate(names[:first]):
+        seats[round(1 + i * len(names) / first) % len(names)] = name
+    return [name or others.pop(0) for name in seats]
+
+
 # ---------- collecting the picture
 
 class Shapes:
@@ -120,7 +127,7 @@ class Drawing:
         self.shapes = shapes
         self.seats = seats
         self.tone = tone
-        self.grey = self.strong = self.thin = self.words = self.pulses = ""
+        self.grey = self.strong = self.thin = self.words = self.pulses = self.second = ""
         self.taken = list(seats.places.values())   # places no other label may cover
         self.waiting = []                          # labels whose place is chosen at the end
 
@@ -218,6 +225,28 @@ def draw_neighbours(art, source, target, label, back):
     art.taken += [on_circle(middle + shift * half, radius) for shift in (-1, 0, 1)]
 
 
+def draw_real_loop(art, answer, trades):
+    """A second loop, dashed: the best one with real fees. Returns points that labels should keep off."""
+    tone = colour(answer.real["profit_percent"])
+    rates = best_rates(answer.real_edges)
+    lines, through = "", []
+    seats = art.seats
+    path = answer.real["path"]
+    for source, target in zip(path, path[1:]):
+        points = seats.across(source, target, 0.6)   # pulled in more than the first loop, so both can be seen
+        through += points[8:-8:6]
+        if (source, target) not in trades:
+            art.waiting.append((points, f"{escape(source)} {price(rates[(source, target)])}", -7))
+        lines += art.line(points, f'stroke-width="4" stroke-dasharray="3 2" '
+                                  f'marker-end="url(#head-{tone}{art.shapes.view_id})"')
+    for name in sorted(set(path) - {name for trade in trades for name in trade}):
+        x, y = seats.places[name]
+        lines += f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{seats.node:.1f}" fill="#171b23" stroke-width="3"/>'
+    art.second = (f'<g class="glow real" fill="none" stroke="var(--{tone})" style="--tone:var(--{tone})">'
+                  f"{lines}</g>")
+    return through
+
+
 def draw_across(art, source, target, label):
     """A trade that cuts through the circle."""
     points = art.seats.across(source, target, 0.35)
@@ -274,13 +303,18 @@ def label_pair(art, quote, rate):
 
 # ---------- one tick, and all of them
 
-def draw_moment(shapes, seats, quotes, path, fee, labelled):
-    """The whole graph at one tick."""
-    edges = build_edges(quotes, fee)
+def best_rates(edges):
     rates = {}
     for edge in edges:
         trade = (edge.source, edge.target)
         rates[trade] = max(edge.rate, rates.get(trade, 0))
+    return rates
+
+
+def draw_moment(shapes, seats, quotes, answer, labelled):
+    """The whole graph at one tick."""
+    edges, path = answer.edges, answer.path
+    rates = best_rates(edges)
     trades = list(zip(path, path[1:])) if path else []
     by_pair = {frozenset((quote["base"], quote["quote"])): quote for quote in quotes}
 
@@ -297,8 +331,13 @@ def draw_moment(shapes, seats, quotes, path, fee, labelled):
         else:
             through += draw_across(art, source, target, label)[8:-8:6]
 
+    second = ()
+    if answer.real and trades:
+        second = tuple(answer.real["path"])
+        through += draw_real_loop(art, answer, trades)
+
     # The loop's own labels choose first. The rest then keep away from its lines too.
-    layout = (tuple(seats.names), tuple(trades))
+    layout = (tuple(seats.names), tuple(trades), second)
     art.write_waiting(layout)
     art.taken += through
 
@@ -321,18 +360,21 @@ def draw_moment(shapes, seats, quotes, path, fee, labelled):
         names += f'<text class="name" x="{x:.1f}" y="{y + 7:.1f}">{escape(name)}</text>'
     return (f'<g fill="none" stroke-width="1.5">{art.grey}</g>{nodes}'
             f'<g class="glow" fill="none" stroke="var(--{art.tone})" style="--tone:var(--{art.tone})">'
-            f"{art.strong}{art.thin}{rings}</g>{art.pulses}{art.words}{names}")
+            f"{art.strong}{art.thin}{rings}</g>{art.second}{art.pulses}{art.words}{names}")
 
 
-def draw_graph(shapes, moments, answers, fee):
+def draw_graph(shapes, moments, answers):
     names = {name for quote in moments[0] for name in (quote["base"], quote["quote"])}
     if shapes.seats is None or set(shapes.seats) != names:
         # The loop that is best most often sits together. The others cut across the circle.
         loops = [tuple(answer.path[:-1]) for answer in answers if answer.path]
-        shapes.seats = choose_names(moments[0], list(max(loops, key=loops.count, default=())))
+        loop = list(max(loops, key=loops.count, default=()))
+        shapes.seats = choose_names(moments[0], loop)
+        if len(loop) <= 4 and len(names) > CROWDED:
+            shapes.seats = spread_out(shapes.seats, len(loop))
     seats = Seats(shapes.seats)
     labelled = choose_labels(moments[0], seats)
-    scenes = [draw_moment(shapes, seats, quotes, answer.path, fee, labelled)
+    scenes = [draw_moment(shapes, seats, quotes, answer, labelled)
               for quotes, answer in zip(moments, answers)]
     if len(scenes) > 1:
         scenes = [f'<g class="scene" style="--i:{i}">{scene}</g>' for i, scene in enumerate(scenes)]
