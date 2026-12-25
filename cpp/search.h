@@ -29,11 +29,11 @@ class LoopSearch {
 public:
     LoopSearch(int nodeCount, const std::vector<int>& source, const std::vector<int>& target,
                const std::vector<double>& weight)
-        : nodeCount_(nodeCount), leaving_(nodeCount), straight_(nodeCount * nodeCount, Step{0.0, 0, -1}),
-          visited_(nodeCount, false) {
-        std::vector<double> level = middleLevels(source, target, weight);
+        : nodeCount_(nodeCount), source_(source), target_(target),
+          level_(middleLevels(source, target, weight)), leaving_(nodeCount),
+          straight_(nodeCount * nodeCount, Step{0.0, 0, -1}), visited_(nodeCount, false) {
         for (size_t i = 0; i < source.size(); i++) {
-            double cost = weight[i] + level[source[i]] - level[target[i]];
+            double cost = weight[i] + level_[source[i]] - level_[target[i]];
             leaving_[source[i]].push_back({cost, target[i], (int)i});
             straight_[source[i] * nodeCount + target[i]] = leaving_[source[i]].back();
         }
@@ -42,17 +42,48 @@ public:
         }
     }
 
+    // One new weight, without building everything again. The levels stay as they
+    // were: any levels give the right answer, recent ones just give it sooner.
+    void update(int trade, double weight) {
+        int from = source_[trade];
+        std::vector<Step>& steps = leaving_[from];
+        size_t place = 0;
+        while (steps[place].trade != trade) {
+            place++;
+        }
+        double cost = weight + level_[from] - level_[target_[trade]];
+        // A trade that got worse and is in none of the best loops changes nothing.
+        if (cost < steps[place].cost || (cost > steps[place].cost && inBest(trade))) {
+            known_ = false;
+        }
+        steps[place].cost = cost;
+        straight_[from * nodeCount_ + target_[trade]] = steps[place];
+        for (; place > 0 && steps[place].cost < steps[place - 1].cost; place--) {
+            std::swap(steps[place], steps[place - 1]);
+        }
+        for (; place + 1 < steps.size() && steps[place + 1].cost < steps[place].cost; place++) {
+            std::swap(steps[place], steps[place + 1]);
+        }
+    }
+
     // The best `want` loops of at least `shortest` trades whose weight is below
     // `limit`, best first. Tries loops of 2 trades, then up to 3, up to 4 and so
     // on, and gives up after `most` steps. finished() says how far it got.
     const std::vector<FoundLoop>& run(int want, int shortest, double limit, long long most) {
+        if (known_ && want == want_ && shortest == shortest_ && limit == limit_ && most == most_) {
+            return found_;   // no price since the last search could change the answer
+        }
+        known_ = true;
         found_.clear();
         want_ = want;
         shortest_ = shortest;
         limit_ = limit;
-        stepsLeft_ = most;
+        stepsLeft_ = most_ = most;
         finished_ = 0;
-        home_.assign(nodeCount_, {});
+        home_.resize(nodeCount_);
+        for (std::vector<std::vector<double>>& ways : home_) {
+            ways.clear();
+        }
         for (longest_ = std::min(2, nodeCount_); longest_ <= nodeCount_; longest_++) {
             cutOff_ = false;
             for (start_ = 0; start_ < nodeCount_ && stepsLeft_ > 0; start_++) {
@@ -117,6 +148,15 @@ private:
             }
         }
         return level;
+    }
+
+    bool inBest(int trade) const {
+        for (const FoundLoop& loop : found_) {
+            if (std::find(loop.trades.begin(), loop.trades.end(), trade) != loop.trades.end()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // A loop must be below this to be worth keeping.
@@ -207,6 +247,8 @@ private:
     }
 
     int nodeCount_;
+    std::vector<int> source_, target_;
+    std::vector<double> level_;
     std::vector<std::vector<Step>> leaving_;   // cheapest first
     std::vector<Step> straight_;               // [from * nodeCount_ + to], trade -1 if there is none
     std::vector<std::vector<std::vector<double>>> home_;
@@ -217,7 +259,8 @@ private:
     int want_ = 0, shortest_ = 0, longest_ = 0, start_ = 0, finished_ = 0;
     bool cutOff_ = false;   // did longest_ stop a path that could have gone on?
     double limit_ = 0;
-    long long stepsLeft_ = 0;
+    long long stepsLeft_ = 0, most_ = 0;
+    bool known_ = false;   // is found_ still the answer?
 };
 
 // The lowest average weight per trade of any loop, by Karp's method. With a fee

@@ -39,7 +39,7 @@ body>input{position:fixed;top:0;opacity:0;pointer-events:none}
 .flow .side{position:static;height:auto}
 table{border-collapse:collapse;width:100%}th{font-weight:400;font-size:13px;color:var(--soft);text-transform:uppercase}
 .side table{table-layout:fixed}.side td,.side th{height:36px;padding:0 6px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--line)}.side tr>:first-child{text-align:left;padding-left:12px}.side tr>:last-child{width:66px;padding-right:10px}
-.side td{font-size:16px}.side th,.side .group{background:var(--head);height:40px}.side .group{color:var(--soft);text-transform:uppercase;font-size:15px}.side .way{white-space:normal;font-size:14px;padding-block:8px}.side .loss tr>:last-child{width:86px}
+.side td{font-size:16px}.side th,.side .group{background:var(--head);height:40px}.side .group{color:var(--soft);text-transform:uppercase;font-size:15px}.side .way{white-space:normal;font-size:14px;padding-block:8px}.side .loss tr>:last-child{width:92px}
 .mini{display:block;width:48px;height:22px;margin-left:auto}
 main{display:grid;gap:8px}.charts{display:grid;grid-template-columns:1fr 1fr;gap:8px}.chart{padding:9px 12px 10px}
 .plot{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;height:62px;margin-top:6px}
@@ -60,4 +60,4 @@ dt{color:#b9bdc7}dt::after{content:":"}dd{margin:0;font-weight:700}
 .loops{overflow-x:auto}.loops td,.loops th{padding:9px 14px;text-align:right;white-space:nowrap;border-top:1px solid var(--line)}.loops tr>:first-child{text-align:left}.loops h2{padding:10px 14px}.pairs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:0 24px;align-items:start}.pairs td{white-space:normal}
 @media(max-width:860px){.view{grid-template-columns:minmax(0,1fr)}.side{order:9;position:static;height:auto}.rail{display:none}.inner{display:block}.fee .drop{right:auto;left:0}.status{flex-wrap:wrap}.status>:first-child{flex:1 0 100%}.status dl{gap:0 20px}.status dl div+div{border:0;padding:0;margin-left:0}}
 @media(prefers-reduced-motion:reduce){.pulse{display:none}.strip{animation-timing-function:steps(MOMENTS)}}
-@media(max-width:560px){.charts{grid-template-columns:minmax(0,1fr)}.feed{font-size:18px}.graph .thin,.graph .box{display:none}.graph .rate{font-size:27px}.graph .name{font-size:23px}.fee summary,.hold{height:44px}}
+@media(max-width:560px){.charts{grid-template-columns:minmax(0,1fr)}.feed{font-size:18px}.graph .thin,.graph .box{display:none}.graph .rate{font-size:27px}.graph .name{font-size:23px}.crowded .rate{font-size:19px}.crowded .name{font-size:18px}.fee summary,.hold{height:44px}}

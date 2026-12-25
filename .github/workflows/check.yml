@@ -11,13 +11,13 @@ jobs:
   tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: python3 -m unittest
 
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: python main.py build
       - run: python -m unittest
       - name: Double-click start.bat and see if the screen answers
@@ -32,7 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Scan live prices once, with order book depth
         run: |
           set -o pipefail
@@ -78,7 +78,7 @@ jobs:
           python3 main.py sample --minutes 1
           python3 main.py evidence | tee evidence.txt
           echo "::notice title=Sample::$(tr '\n' ';' < evidence.txt)"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: live-log
           path: |

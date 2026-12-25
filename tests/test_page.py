@@ -74,8 +74,9 @@ class PageTests(unittest.TestCase):
         self.assertIn("--tone:var(--up)", gain)
         self.assertIn("--tone:var(--down)", loss)
         self.assertNotIn("--tone:var(--up)", loss)
-        self.assertIn("every one loses money right now", loss)
-        self.assertIn('<dt>Loss</dt><dd><span class="down">', loss)
+        self.assertIn("0 of 8 pay at the chosen fee, none after real fees", loss)
+        self.assertIn("8 of 8" if "8 of 8" in gain else "3 of 8", gain)
+        self.assertRegex(gain, r'<dt>After real fees</dt><dd><span class="down">\u2212\d')   # a loss is never hidden
 
     def test_a_quiet_market_shows_its_loss(self):
         # Tick 14 is between two gaps: nothing pays, even without a fee.
@@ -95,7 +96,7 @@ class PageTests(unittest.TestCase):
         screen = view(quotes, 0)
         self.assertIn(f"{(1.01 ** 5 - 1) * 100:+.4f}%", screen)
         self.assertIn("at least one loop pays", screen)
-        self.assertIn("every one loses money right now", view(quotes, 0.02))
+        self.assertIn("0 of 2 pay at the chosen fee", view(quotes, 0.02))
         self.assertIn("no loop of any length pays", view(load_file("snapshot"), 0.001))
 
     def test_every_currency_gets_a_seat_and_the_loop_sits_together(self):
@@ -110,7 +111,7 @@ class PageTests(unittest.TestCase):
         quotes = load_file("snapshot")
         best = find_arbitrage(build_edges(quotes))[0]
         self.assertIn("USDT", best["path"])
-        self.assertRegex(view(quotes, 0), r'<dt>Profit</dt><dd><span class="up">\$0\.\d+</span>')
+        self.assertRegex(view(quotes, 0), r'<dt>Best Loop before fees</dt><dd><span class="up">\+\d+\.\d+%</span> \(<span class="up">\+\$0\.\d+')
 
     def test_recording_survives_packing(self):
         ticks = [make_forex(0)] * STEPS + [make_forex(moment) for moment in range(MOMENTS)]
@@ -132,6 +133,17 @@ class PageTests(unittest.TestCase):
         self.assertNotIn("history", first[-1])
         self.assertIn("history", first[0])
         self.assertIn(">INR</text>", view(quotes + [rupee], 0))
+
+    def test_rupee_loops_are_always_listed(self):
+        def pair(base, quote, price):
+            return {"base": base, "quote": quote, "bid": price, "ask": price}
+        quotes = [pair("BTC", "USDT", 50_000), {**pair("USDT", "INR", 90), "least_fee": 0.0059},
+                  {**pair("BTC", "INR", 4_520_000), "least_fee": 0.0059}]
+        for fee, tone in ((0, "up"), (0.0001, "down")):
+            screen = view(quotes, fee)
+            self.assertIn("Best loops of 3 trades through the rupee", screen)
+            self.assertIn(f'<td class="{tone}">', screen.split("through the rupee<tr>")[1][:120])
+        self.assertNotIn("through the rupee", view(load_file("snapshot"), 0))
 
     def test_break_even_leaves_out_an_exchange_that_costs_more(self):
         quotes = [{"base": a, "quote": b, "bid": 1.01, "ask": 1.02} for a, b in ("AB", "BC", "CA")]

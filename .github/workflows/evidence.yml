@@ -27,7 +27,7 @@ jobs:
       - name: Is the week over?
         id: week
         run: if [[ "$(date -u +%F)" < "$LAST_DAY" ]]; then echo "go=yes" >> "$GITHUB_OUTPUT"; fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         if: steps.week.outputs.go
       - name: Get what was collected before
         if: steps.week.outputs.go

@@ -169,12 +169,12 @@ int main(int count, char** words) {
     for (double rate : market.firstRate) {
         weight.push_back(-std::log(rate));
     }
+    LoopSearch search(market.currencies, market.source, market.target, weight);
     size_t longest = 0;
     for (size_t i = 0; i < any.size(); i++) {
         auto start = Clock::now();
-        weight[market.trade[i]] = -std::log(market.rate[i]);
-        LoopSearch search(market.currencies, market.source, market.target, weight);
-        const std::vector<FoundLoop>& found = search.run(10, 2, -SMALLEST_GAIN, 3000000);
+        search.update(market.trade[i], -std::log(market.rate[i]));
+        const std::vector<FoundLoop>& found = search.run(10, 2, -SMALLEST_GAIN, 20000);
         any[i] = nanoseconds(start, Clock::now());
         if (!found.empty()) {
             longest = std::max(longest, found[0].trades.size());

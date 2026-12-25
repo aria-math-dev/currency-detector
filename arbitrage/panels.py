@@ -87,6 +87,12 @@ def pairs_in_loop(quotes, path):
     return found
 
 
+def both(loop, decimals):
+    """The result at the chosen fee, and below it the result after real fees."""
+    return "<br>".join(f'<span class="{colour(value)}">{percent(value, decimals)}</span>'
+                       for value in (loop["profit_percent"], loop["real_percent"]))
+
+
 def draw_side(moments, answers, view_id):
     quotes = moments[0]
     head = "<tr><th>Pair<th>Price<th>"
@@ -103,11 +109,13 @@ def draw_side(moments, answers, view_id):
         markets += f'<tr><td class="group" colspan="3">More pairs{draw_pairs(moments, everything[8:])}'
     profits = []
     for answer in answers:
-        rows = "".join(f'<tr><td class="way">{escape(" > ".join(loop["path"]))}'
-                       f'<td class="{colour(loop["profit_percent"])}">{percent(loop["profit_percent"], 3)}'
+        rows = "".join(f'<tr><td class="way">{escape(" > ".join(loop["path"]))}<td>{both(loop, 2)}'
                        for loop in answer.ranked)
+        if answer.rupee:
+            rows += '<tr><td class="group" colspan="2">Through the rupee' + "".join(
+                f'<tr><td class="way">{escape(" > ".join(loop["path"]))}<td>{both(loop, 2)}' for loop in answer.rupee)
         rows = rows or '<tr><td class="way">No loops in this market<td>'
-        profits.append(f'<table class="loss"><tr><th>Loop<th>Profit{rows}</table>')
+        profits.append(f'<table class="loss"><tr><th>Loop<th>Now, real fees{rows}</table>')
     tabs = "".join(f'<label for="tab{i}">{name}</label>'
                    for i, name in enumerate(("Markets", "P&amp;L", "Watchlist")))
     rail = "".join(f'<a href="#{target}{view_id}" title="{name}" aria-label="{name}">'
@@ -194,46 +202,62 @@ def cash(value):
     return f"{value:,.2f}" if value >= 1 else f"{value:.4f}"
 
 
+def in_dollars(loop, percent_gain, quotes):
+    """(dollars that fit in, dollars gained or lost), or None if sizes or the dollar price are unknown."""
+    worth = dollars(loop["currency"], {(quote["base"], quote["quote"]): quote for quote in quotes})
+    if loop["max_start"] is None or worth is None:
+        return None
+    put_in = loop["max_start"] * worth
+    return put_in, put_in * percent_gain / 100
+
+
+def draw_money(value):
+    return f'<span class="{colour(value)}">{MINUS if value < 0 else "+"}${cash(abs(value))}</span>'
+
+
 def status_numbers(answer, quotes, fee):
     title = "Best Loop" if fee > 0 else "Best Loop before fees"
     if not answer.ranked:
         numbers = [(title, "none")]
     else:
         best = answer.ranked[0]
-        gain = best["profit_percent"]
-        tone = colour(gain)
-        word = "Profit" if gain > 0 else "Loss"
-        numbers = [(title, f'<span class="{tone}">{percent(gain)}</span>')]
-        worth = dollars(best["currency"], {(quote["base"], quote["quote"]): quote for quote in quotes})
-        if best["max_start"] is not None and worth is not None:
-            numbers += [(word, f'<span class="{tone}">${cash(abs(best["max_profit"]) * worth)}</span>'),
-                        ("Most In", f"${cash(best['max_start'] * worth)}")]
+        numbers = []
+        for name, gain in ((title, best["profit_percent"]), ("After real fees", best["real_percent"])):
+            money = in_dollars(best, gain, quotes)
+            numbers.append((name, f'<span class="{colour(gain)}">{percent(gain, 3)}</span>'
+                                  + (f" ({draw_money(money[1])})" if money else "")))
+        if money:
+            numbers.append(("Most In", f"${cash(money[0])}"))
     numbers.append(("Break-even", number(answer.limit * 100, 3) + "%"))
     return "".join(f"<div><dt>{name}</dt><dd>{value}</dd></div>" for name, value in numbers)
 
 
-def draw_loops(ranked, finished, currencies):
-    if not ranked:
-        return '<p class="note">There are no loops in this market.</p>'
+def draw_loop_rows(loops, quotes):
     rows = ""
-    for loop in ranked:
-        tone = colour(loop["profit_percent"])
-        put_in = result = "not known"
-        if loop["max_start"] is not None:
-            put_in = f"{number(loop['max_start'])} {escape(loop['currency'])}"
-            result = f"{number(loop['max_profit'], 3)} {escape(loop['currency'])}".replace("-", "\u2212")
-        rows += (f"<tr><td>{escape(' > '.join(loop['path']))}"
-                 f'<td class="{tone}">{percent(loop["profit_percent"])}<td>{put_in}<td class="{tone}">{result}')
-    paying = sum(loop["profit_percent"] > 0 for loop in ranked)
-    if paying == 0:
-        title = "Best loops: every one loses money right now"
-    elif paying == len(ranked):
-        title = "Best loops: all of these pay right now"
-    else:
-        title = f"Best loops: {paying} of these {len(ranked)} pay right now"
-    if finished < currencies:
-        title += f" (of loops with up to {finished} trades)"
-    return f"<h2>{title}</h2><table><tr><th>Trades<th>Profit or loss<th>Most in<th>Result{rows}</table>"
+    for loop in loops:
+        rows += f"<tr><td>{escape(' > '.join(loop['path']))}"
+        now, real = (in_dollars(loop, loop[name], quotes) for name in ("profit_percent", "real_percent"))
+        for name, money in (("profit_percent", now), ("real_percent", real)):
+            gain = loop[name]
+            rows += f'<td class="{colour(gain)}">{percent(gain)}<td>{draw_money(money[1]) if money else "not known"}'
+        rows += f"<td>{'$' + cash(now[0]) if now else 'not known'}"
+    return rows
+
+
+def draw_loops(answer, quotes):
+    if not answer.ranked:
+        return '<p class="note">There are no loops in this market.</p>'
+    paying = sum(loop["profit_percent"] > 0 for loop in answer.ranked)
+    real = sum(loop["real_percent"] > 0 for loop in answer.ranked)
+    title = f"Best loops: {paying} of {len(answer.ranked)} pay at the chosen fee, {real or 'none'} after real fees"
+    if answer.finished < answer.currencies:
+        title += f" (of loops with up to {answer.finished} trades)"
+    rows = draw_loop_rows(answer.ranked, quotes)
+    if answer.rupee:
+        rows += ('<tr><td class="way" colspan="6">Best loops of 3 trades through the rupee'
+                 + draw_loop_rows(answer.rupee, quotes))
+    return (f"<h2>{title}</h2><table><tr><th>Trades<th>At the chosen fee<th>Profit or loss<th>After real fees"
+            f"<th>Profit or loss<th>Most in{rows}</table>")
 
 
 def draw_verdict(cycle):

@@ -91,6 +91,26 @@ def fill(source, target, amount, market, rules, fee, limit=None):
     return value, size * (1 - fee)
 
 
+def received_for(source, target, market, fee):
+    """What one unit of source brings in target, or 0 if there is no such pair."""
+    found = price_of(source, target, market)
+    if found is None:
+        return 0.0
+    price, _, selling = found
+    return (price if selling else 1 / price) * (1 - fee)
+
+
+def cheapest_ways(source, target, market, fee):
+    """(what one unit brings, first stop) for going straight and for one stop in between.
+
+    Straight is not always best: some pairs have a hundred times the spread of others.
+    """
+    ways = [(received_for(source, target, market, fee), target)]
+    ways += [(received_for(source, middle, market, fee) * received_for(middle, target, market, fee), middle)
+             for middle in HOMES if middle not in (source, target)]
+    return [way for way in ways if way[0] > 0]
+
+
 def dollars(name, market):
     """What one unit is worth in USDT, or None if there is no such pair."""
     if name == "USDT":
@@ -179,20 +199,17 @@ class Trip:
         return all(ways[name] and fill(name, ways[name], amount, market, rules, 0) is None
                    for name, amount in self.stuck.items())
 
-    def way_home(self, name, market):
-        """The currency to sell name for: our own, or else one that can be sold for our own."""
-        home = self.path[0]
-        if price_of(name, home, market):
-            return home
-        return next((middle for middle in HOMES if middle != name and price_of(name, middle, market)
-                     and price_of(middle, home, market)), None)
+    def way_home(self, name, market, fee=0.0):
+        """What to sell name for: our own currency, or another one first if that brings more."""
+        ways = cheapest_ways(name, self.path[0], market, fee)
+        return max(ways)[1] if ways else None
 
     def go_home(self, market, rules, fee):
         """Sell what we are stuck with at today's price. Returns False if nothing could be sold."""
         moved = False
         for name in list(self.stuck):
             amount = self.stuck[name]   # read now, because selling another one may have added to it
-            target = self.way_home(name, market)
+            target = self.way_home(name, market, fee)
             if target is None:
                 del self.stuck[name]   # no way to sell it, so count it as lost
                 moved = True
@@ -263,17 +280,11 @@ class TripAtOnce(Trip):
         return super().go_home(market, rules, fee) or bought
 
     def cost_of(self, name, amount, market, fee):
-        """What this much of a currency costs in our own, directly or through another one."""
-        home = self.path[0]
-        for middle in [home] + HOMES:
-            if middle != name and price_of(middle, name, market) and (
-                    middle == home or price_of(home, middle, market)):
-                for source, target in ((middle, name), (home, middle)):
-                    if source != target:
-                        price, _, selling = price_of(source, target, market)
-                        amount = amount / (price if selling else 1 / price) / (1 - fee)
-                return amount
-        return amount * dollars(name, market) / dollars(home, market)
+        """What this much of a currency costs in our own, bought the cheapest way."""
+        ways = cheapest_ways(self.path[0], name, market, fee)
+        if ways:
+            return amount / max(ways)[0]
+        return amount * dollars(name, market) / dollars(self.path[0], market)
 
 
 Account = namedtuple("Account", "delay at_once")

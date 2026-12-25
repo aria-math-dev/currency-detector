@@ -101,6 +101,18 @@ class PaperTests(unittest.TestCase):
         self.assertEqual(journey.way_home("X", prices), "BTC")
         self.assertIsNone(journey.way_home("Y", prices))
 
+    def test_the_way_home_avoids_a_pair_with_a_wide_spread(self):
+        # Real case: DOGE/BTC had a spread of 1%, DOGE/USDT and BTC/USDT almost none.
+        def pair(bid, ask):
+            return {"bid": bid, "ask": ask, "bid_size": 1e9, "ask_size": 1e9}
+        prices = {("DOGE", "BTC"): pair(0.00000101, 0.00000102), ("DOGE", "USDT"): pair(0.05050, 0.05051),
+                  ("BTC", "USDT"): pair(49800, 49801)}
+        journey = Trip(0, ["BTC", "DOGE", "USDT", "BTC"], 1, 0, prices)
+        self.assertEqual(journey.way_home("DOGE", prices, 0.0001), "USDT")
+        self.assertEqual(journey.way_home("DOGE", prices, 0.01), "BTC")   # two fees would cost more
+        journey = TripAtOnce(0, ["BTC", "DOGE", "USDT", "BTC"], 1, 0, prices, 0)
+        self.assertAlmostEqual(journey.cost_of("DOGE", 1e6, prices, 0), 1e6 * 0.05051 / 49800)
+
     def test_one_stuck_currency_is_sold_through_another(self):
         size = {"bid_size": 9, "ask_size": 9}
         prices = {("BTC", "USDT"): {"bid": 7, "ask": 7, **size}, ("X", "BTC"): {"bid": 1, "ask": 1, **size}}

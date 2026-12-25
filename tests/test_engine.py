@@ -163,6 +163,26 @@ class EngineTests(unittest.TestCase):
             self.assertIn(changed, found)
             self.assertAlmostEqual(sum(-math.log(rates[i]) for i in found), expected, places=12)
 
+    def test_searching_after_every_price_equals_starting_afresh(self):
+        random.seed(6)
+        edges = build_edges(random_market("ABCDEFG", share=0.9))
+        trades, rates = [(edge.source, edge.target) for edge in edges], [edge.rate for edge in edges]
+        kept = engine.Market(trades, rates)
+        self.assertTrue(kept.listen())
+        longer = 0
+        for _ in range(600):
+            changed = random.randrange(len(trades))
+            rates[changed] *= random.uniform(0.997, 1.003)
+            kept.tick(changed, rates[changed])
+            ours = kept.search(6, 2, math.inf)[0]
+            afresh = engine.Market(trades, rates).search(6, 2, math.inf)[0]
+            self.assertEqual(len(ours), 6)
+            for (weight, loop), (expected, _) in zip(ours, afresh):
+                self.assertAlmostEqual(weight, expected, places=11)
+                self.assertAlmostEqual(sum(-math.log(rates[trade]) for trade in loop), weight, places=11)
+            longer += len(ours[0][1]) > 4
+        self.assertGreater(longer, 20)
+
     def every_loop(self, trades):
         """All loops of 2 to 4 trades, found the simplest possible way."""
         number = {trade: i for i, trade in enumerate(trades)}

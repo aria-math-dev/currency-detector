@@ -150,6 +150,19 @@ def rank_loops(edges, want=8):
     return [detector.describe_loop(loop) for loop in loops], finished
 
 
+def loops_through(edges, currency, want=3):
+    """The best loops of 3 trades that go through this currency, paying or not."""
+    best = search.best_edges(edges)
+    loops = []
+    for (source, target), first in best.items():
+        if source == currency:
+            for (middle, end), second in best.items():
+                if middle == target and (end, currency) in best and end != currency:
+                    loops.append([first, second, best[(end, currency)]])
+    loops.sort(key=lambda loop: sum(edge.weight for edge in loop))
+    return [detector.describe_loop(loop) for loop in loops[:want]]
+
+
 def break_even_fee(edges_without_fee):
     """Highest fee per trade (a fraction) at which some loop, however long, still breaks even."""
     if not edges_without_fee:

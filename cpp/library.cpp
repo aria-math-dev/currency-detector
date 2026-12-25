@@ -15,17 +15,30 @@ struct Market {
     std::vector<int> source, target;
     std::vector<double> weight;
     std::unique_ptr<LoopEngine> engine;   // only after market_listen
+    std::unique_ptr<LoopSearch> search;   // kept from one price to the next
+    int updates;
+
+    void newWeight(int trade, double value) {
+        weight[trade] = value;
+        // Now and then start afresh, because old middle prices make the search slower.
+        if (search && ++updates < 5000) {
+            search->update(trade, value);
+        } else {
+            search.reset();
+        }
+    }
 };
 
 EXPORT void* market_new(int nodeCount, int tradeCount, const int* source, const int* target) {
     return new Market{nodeCount, std::vector<int>(source, source + tradeCount),
-                      std::vector<int>(target, target + tradeCount), std::vector<double>(tradeCount), nullptr};
+                      std::vector<int>(target, target + tradeCount), std::vector<double>(tradeCount), nullptr, nullptr, 0};
 }
 
 EXPORT void market_free(void* market) { delete (Market*)market; }
 
 EXPORT void market_set(void* handle, const double* rates) {
     Market* market = (Market*)handle;
+    market->search.reset();
     for (int i = 0; i < (int)market->weight.size(); i++) {
         market->weight[i] = -std::log(rates[i]);
         if (market->engine) {
@@ -40,14 +53,17 @@ EXPORT void market_set(void* handle, const double* rates) {
 EXPORT int market_search(void* handle, int want, int shortest, double limit, long long steps, double* weights,
                          int* trades, int* lengths, int* finished) {
     Market* market = (Market*)handle;
-    LoopSearch search(market->nodeCount, market->source, market->target, market->weight);
-    const std::vector<FoundLoop>& found = search.run(want, shortest, limit, steps);
+    if (!market->search) {
+        market->search.reset(new LoopSearch(market->nodeCount, market->source, market->target, market->weight));
+        market->updates = 0;
+    }
+    const std::vector<FoundLoop>& found = market->search->run(want, shortest, limit, steps);
     for (int i = 0; i < (int)found.size(); i++) {
         weights[i] = found[i].weight;
         lengths[i] = (int)found[i].trades.size();
         std::copy(found[i].trades.begin(), found[i].trades.end(), trades + i * market->nodeCount);
     }
-    *finished = search.finished();
+    *finished = market->search->finished();
     return (int)found.size();
 }
 
@@ -73,7 +89,7 @@ EXPORT int market_listen(void* handle) {
 // One new rate. Writes the best loop of up to 4 trades that uses it, and returns its length.
 EXPORT int market_tick(void* handle, int trade, double rate, double* weight, int* trades) {
     Market* market = (Market*)handle;
-    market->weight[trade] = -std::log(rate);
+    market->newWeight(trade, -std::log(rate));
     TickResult result = market->engine->onTick(trade, rate);
     *weight = result.weight;
     if (result.loop == -1) {

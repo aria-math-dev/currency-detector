@@ -14,8 +14,8 @@ from datetime import datetime, timezone
 from html import escape
 
 from arbitrage.circle import Shapes, draw_graph
-from arbitrage.detector import find_negative_cycle
-from arbitrage.engine import break_even_fee, rank_loops
+from arbitrage.detector import find_negative_cycle, reprice
+from arbitrage.engine import break_even_fee, loops_through, rank_loops
 from arbitrage.formats import MOMENTS, fee_name, turns
 from arbitrage.graph import build_edges
 from arbitrage.panels import (draw_fee_chart, draw_feed, draw_loops, draw_market_chart, draw_paper,
@@ -33,6 +33,9 @@ SOURCES = {"all": ("Live crypto and rupee", "LIVE BINANCE AND RUPEE RATES"),
            "recorded-india": ("Recorded CoinDCX, India", "COINDCX")}
 RECORDED = {"recorded": "all", "recorded-forex": "forex", "recorded-india": "india"}
 FEES = (0, 0.0001, 0.001)
+# What a small account really pays per trade. The rupee's exchange charges more, see its least_fee.
+# Forex has no fee here, because a bank earns from the difference between its bid and its ask.
+REAL_FEES = {"all": 0.001, "forex": 0, "india": 0.001}
 
 TICK = 1.2                # seconds each recorded tick is shown
 
@@ -53,7 +56,7 @@ FADES = ('<svg width="0" height="0" style="position:absolute" aria-hidden="true"
 class Answer:
     """What the detector says about one tick."""
 
-    def __init__(self, quotes, fee):
+    def __init__(self, quotes, fee, real_fee=0.001):
         # An exchange that always charges more is left out here, unless fees are left out altogether.
         without_fee = build_edges([quote for quote in quotes if fee == 0 or not quote.get("least_fee")])
         self.edges = build_edges(quotes, fee)
@@ -65,6 +68,11 @@ class Answer:
         self.path = None
         if self.ranked:
             self.path = self.ranked[0]["path"]
+        self.rupee = loops_through(self.edges, "INR")
+        # Every loop also shows what would be left after real fees, which is usually a loss.
+        real_edges = build_edges(quotes, real_fee)
+        for loop in self.ranked + self.rupee:
+            loop["real_percent"] = reprice(loop["path"], real_edges)
 
 
 def clock(seconds):
@@ -89,7 +97,7 @@ def feed_title(source, quotes):
 def draw_view(source, moments, fee, view_id, menu, controls, seats=None):
     """One screen. moments is a list of ticks; with one tick, nothing changes."""
     quotes = moments[0]
-    answers = [Answer(tick, fee) for tick in moments]
+    answers = [Answer(tick, fee, REAL_FEES[RECORDED.get(source, source)]) for tick in moments]
     shapes = Shapes(view_id)
     shapes.seats = seats
     graph = draw_graph(shapes, moments, answers, fee)
@@ -103,7 +111,7 @@ def draw_view(source, moments, fee, view_id, menu, controls, seats=None):
         charts = draw_market_chart(quotes) + fees
         fees = ""
     status = turns([f"<dl>{status_numbers(answer, tick, fee)}</dl>" for tick, answer in zip(moments, answers)])
-    loops = turns([draw_loops(answer.ranked, answer.finished, answer.currencies) for answer in answers])
+    loops = turns([draw_loops(answer, tick) for tick, answer in zip(moments, answers)])
     proof = turns([draw_proof(answer.path, answer.edges, answer.cycle) or "<section></section>" for answer in answers])
     study = draw_study(load_study()) if source == "all" else ""
     if source == "recorded":
