@@ -36,12 +36,13 @@ python -m unittest                           # tests
 4. Bellman-Ford improves distances pass by pass and remembers which edge last improved each node. After each pass, those links are followed backwards. If they return to a node already on the walk, that is a negative cycle.
 5. Bellman-Ford stops at the first loop it meets, which is rarely the best. So a second search finds the best ones, of any length.
 
-**The second search.** Trying every loop is hopeless: 17 currencies already allow trillions. Two facts make it quick, and it still never misses one:
+**The second search.** Trying every loop is hopeless: 17 currencies already allow trillions. Three facts make it quick, and it still never misses one:
 
 - Compare each rate with the middle price. That changes no loop's total, and leaves about half a spread plus the fee as the cost of a trade.
 - Going around a loop, there is always a place to start from which the running total never gets above its fair share of the final total. So a path that is already above that share can be dropped.
+- The cheapest way back to the start in so many trades is easy to work out if currencies may repeat. A real way back costs at least that much, so a path that cannot get home cheaply enough can be dropped too.
 
-It first tries short loops, then longer ones. In a very wild market it can run out of steps. Then the screen says up to which length it is complete, and Bellman-Ford still says whether anything pays.
+It first tries short loops, then longer ones. Finding the single best loop of any length is NP-hard, so in a very wild market it can run out of steps. Then the screen says up to which length it is complete, and Bellman-Ford still says whether anything pays.
 
 **Break-even fee.** The highest fee any loop could survive follows from the lowest average weight per trade, which Karp's algorithm finds for loops of every length.
 
@@ -114,7 +115,7 @@ The search depends on the market: in the second run its median was 63,849. The f
 
 `python main.py watch` gives each price straight to the engine and times how long loops stay open, in milliseconds. A gap only counts towards the length statistics if it was seen from start to finish. It also trades each gap on paper, as described above. It searches loops of any length after every price, with a limit of 20,000 steps so that it never falls behind; in the two runs above, that always covered loops of up to 7 and up to 5 trades, and usually longer ones too.
 
-**Checked by:** trying every possible loop on 650 random markets, C++ against Python on 800, a market of 70 currencies that all trade with each other, 400 single prices, and two visitors with different fees at the same time. Every push also runs a live test against Binance.
+**Checked by:** trying every possible loop on 650 random markets, C++ against Python on 800, 70 currencies that all trade with each other (about 12 ms), 400 single prices, and two visitors with different fees at the same time. Every push also runs a live test against Binance.
 
 ## REST API
 

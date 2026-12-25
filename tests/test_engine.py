@@ -137,6 +137,7 @@ class EngineTests(unittest.TestCase):
         self.assertAlmostEqual(engine.find_arbitrage(planted)[0]["profit_percent"], (gain - 1) * 100,
                                delta=0.2)
         self.assertGreater(engine.break_even_fee(planted), 0.005)
+        self.assertGreaterEqual(engine.rank_loops(planted)[1], 6)
 
     def test_running_out_of_steps_still_says_that_something_pays(self):
         random.seed(4)

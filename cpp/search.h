@@ -1,6 +1,6 @@
 // Finds the best loops of any length, without listing all loops.
 //
-// Two facts keep it fast and exact:
+// Three facts keep it fast and exact:
 //
 // 1. Weights can be measured against the middle price of each currency. That
 //    changes no loop's total, and leaves about half a spread plus the fee as
@@ -9,6 +9,10 @@
 //    running total never gets above its fair share of the final total. So a
 //    path whose running total is above that share, for the worst loop still
 //    worth keeping, can be dropped.
+// 3. The cheapest way back to the start in so many trades is easy to work out if
+//    currencies may repeat. A real way back costs at least that much. So a path
+//    that cannot get home cheaply enough can be dropped too. This is only worth
+//    the work once enough paying loops are known; before that, fact 2 does it all.
 #pragma once
 
 #include <algorithm>
@@ -48,9 +52,17 @@ public:
         limit_ = limit;
         stepsLeft_ = most;
         finished_ = 0;
+        home_.assign(nodeCount_, {});
         for (longest_ = std::min(2, nodeCount_); longest_ <= nodeCount_; longest_++) {
             cutOff_ = false;
             for (start_ = 0; start_ < nodeCount_ && stepsLeft_ > 0; start_++) {
+                if (leaving_[start_].empty() || leaving_[start_][0].cost >= fairShare(1)) {
+                    continue;
+                }
+                knowsHome_ = worst() < 0;
+                if (knowsHome_) {
+                    learnWaysHome();
+                }
                 extend(start_, 0.0);
             }
             if (stepsLeft_ <= 0) {
@@ -115,6 +127,34 @@ private:
         return std::min(limit_, found_.back().weight);
     }
 
+    // What a path may cost after `length` trades if its loop is to end below worst().
+    double fairShare(int length) const {
+        double most = worst();
+        return most > 0 ? most * length / (length + 1) : most * length / longest_;
+    }
+
+    // home_[start][k][node]: the lowest cost from node to start in at most k trades,
+    // where currencies may repeat. One more k is added each time longest_ grows.
+    void learnWaysHome() {
+        const double none = std::numeric_limits<double>::infinity();
+        std::vector<std::vector<double>>& ways = home_[start_];
+        if (ways.empty()) {
+            ways.push_back(std::vector<double>(nodeCount_, none));
+            ways[0][start_] = 0;
+        }
+        while ((int)ways.size() < longest_) {
+            const std::vector<double>& shorter = ways.back();
+            std::vector<double> next = shorter;
+            for (int node = 0; node < nodeCount_; node++) {
+                for (const Step& step : leaving_[node]) {
+                    next[node] = std::min(next[node], step.cost + shorter[step.target]);
+                }
+            }
+            stepsLeft_ -= nodeCount_;
+            ways.push_back(next);
+        }
+    }
+
     void extend(int node, double total) {
         int length = (int)path_.size() + 1;   // with the next trade
         const Step& home = straight_[node * nodeCount_ + start_];
@@ -127,16 +167,17 @@ private:
             cutOff_ = true;
             return;
         }
+        const double* wayHome = knowsHome_ ? home_[start_][longest_ - length].data() : nullptr;
         for (const Step& step : leaving_[node]) {
             if (--stepsLeft_ <= 0) {
                 return;
             }
             double sum = total + step.cost;
-            double most = worst();
-            // The fair share after `length` trades of a loop that ends below `most`.
-            double share = most > 0 ? most * length / (length + 1) : most * length / longest_;
-            if (sum >= share) {
+            if (sum >= fairShare(length)) {
                 return;   // the steps are sorted, so the others cost even more
+            }
+            if (wayHome != nullptr && sum + wayHome[step.target] >= worst()) {
+                continue;   // no way back is cheap enough
             }
             if (!visited_[step.target] && step.target != start_) {
                 visited_[step.target] = true;
@@ -168,6 +209,8 @@ private:
     int nodeCount_;
     std::vector<std::vector<Step>> leaving_;   // cheapest first
     std::vector<Step> straight_;               // [from * nodeCount_ + to], trade -1 if there is none
+    std::vector<std::vector<std::vector<double>>> home_;
+    bool knowsHome_ = false;
     std::vector<bool> visited_;
     std::vector<int> path_;
     std::vector<FoundLoop> found_;

@@ -1,6 +1,6 @@
 """Finds the best loops of any length. cpp/search.h is the same method in C++.
 
-Trying every loop is hopeless: 17 currencies already allow trillions. Two facts
+Trying every loop is hopeless: 17 currencies already allow trillions. Three facts
 make it quick, and it still never misses one:
 
 1. Compare each rate with the middle price. That changes no loop's total, and
@@ -8,6 +8,10 @@ make it quick, and it still never misses one:
 2. Going around a loop, there is always a place to start from which the running
    total never gets above its fair share of the final total. So a path that is
    already above that share can be dropped.
+3. The cheapest way back to the start in so many trades is easy to work out if
+   currencies may repeat. A real way back costs at least that much. So a path
+   that cannot get home cheaply enough can be dropped too. This is only worth
+   the work once enough paying loops are known.
 """
 
 import math
@@ -75,7 +79,18 @@ def best_loops(edges, want=8, shortest=2, limit=INFINITE, most_steps=300_000):
         """A loop must be below this to be worth keeping."""
         return min(limit, found[-1][0]) if len(found) == want else limit
 
-    def extend(start, node, total, path, visited, longest):
+    home = {name: [] for name in level}   # home[start][k][node]: lowest cost to start in at most k trades
+
+    def learn_ways_home(start, longest):
+        ways = home[start]
+        if not ways:
+            ways.append({name: INFINITE for name in leaving} | {start: 0.0})
+        while len(ways) < longest:
+            shorter = ways[-1]
+            ways.append({node: min([shorter[node]] + [cost + shorter[target] for cost, target, _ in leaving[node]])
+                         for node in leaving})
+
+    def extend(start, node, total, path, visited, longest, ways):
         nonlocal left, cut_off
         length = len(path) + 1   # with the next trade
         if (node, start) in cost_home and length >= shortest and total + cost_home[(node, start)] < worst():
@@ -95,14 +110,20 @@ def best_loops(edges, want=8, shortest=2, limit=INFINITE, most_steps=300_000):
             share = most * length / (length + 1) if most > 0 else most * length / longest
             if left <= 0 or total + cost >= share:
                 return   # the steps are sorted, so the others cost even more
+            if ways and total + cost + ways[longest - length][target] >= most:
+                continue   # no way back is cheap enough
             if target != start and target not in visited:
-                extend(start, target, total + cost, path + [edge], visited | {target}, longest)
+                extend(start, target, total + cost, path + [edge], visited | {target}, longest, ways)
 
     finished = 0
     for longest in range(2, len(leaving) + 1):
         cut_off = False
         for start in leaving:
-            extend(start, start, 0.0, [], frozenset(), longest)
+            if worst() < 0:
+                learn_ways_home(start, longest)
+                extend(start, start, 0.0, [], frozenset(), longest, home[start])
+            else:
+                extend(start, start, 0.0, [], frozenset(), longest, None)
         if left <= 0:
             break
         finished = longest
