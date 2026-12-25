@@ -1,16 +1,21 @@
 """Where quotes come from. All live sources are public and need no API key.
 
+all       Binance and the rupee order books of CoinDCX together, with order sizes
 binance   the exchange's best bid and ask, with order sizes
 forex     bank rates from TrueFX (Integral), 7 currencies, no order sizes
 india     CoinDCX, an Indian exchange that trades in rupees, no order sizes
 snapshot  saved Binance prices, for working offline
 sample    three made-up quotes that are easy to check by hand"""
 
+import http.client
 import json
 import os
+import threading
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from statistics import median
+from urllib.parse import urlparse
 
 DATA_FOLDER = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data")
 
@@ -33,7 +38,14 @@ FOREX_URL = "https://webrates.truefx.com/rates/connect.html?f=csv"
 INDIA_URL = "https://api.coindcx.com/exchange/ticker"
 INDIA_ASSETS = ["INR", "USDT", "USDC", "BTC", "ETH", "BNB", "SOL", "XRP", "ADA", "DOGE", "LTC", "TRX", "LINK"]
 
-SOURCES = ["binance", "forex", "india", "snapshot", "sample"]
+# CoinDCX's fee for a small account, with 18% GST on top: 0.5% on rupee pairs, 0.17% on others.
+RUPEE_FEE = 0.005 * 1.18
+COIN_FEE = 0.0017 * 1.18
+RUPEE_URL = "https://public.coindcx.com/market_data/orderbook?depth=5&pair=I-{}_INR"
+RUPEE_CACHE_SECONDS = 3
+rupee_cache = {"time": 0, "quotes": [], "lock": threading.Lock()}
+
+SOURCES = ["all", "binance", "forex", "india", "snapshot", "sample"]
 
 
 class RatesUnavailable(Exception):
@@ -67,6 +79,27 @@ def parse_binance(tickers):
             quotes.append({"base": base, "quote": quote, "bid": bid, "ask": ask,
                            "bid_size": bid_size, "ask_size": ask_size})
     return quotes
+
+
+def measure_delay(times=9):
+    """Seconds between asking Binance something and its answer (median), from this computer.
+
+    That is also how late an order arrives: the price takes half of it to reach
+    us, and the order takes the other half to get back.
+    """
+    host = urlparse(BINANCE_URL).hostname
+    taken = []
+    try:
+        connection = http.client.HTTPSConnection(host, timeout=10)
+        for _ in range(times + 1):
+            start = time.perf_counter()
+            connection.request("GET", "/api/v3/ping")
+            connection.getresponse().read()
+            taken.append(time.perf_counter() - start)
+        connection.close()
+    except (OSError, http.client.HTTPException) as error:
+        raise RatesUnavailable(f"Could not reach Binance: {error}") from error
+    return median(taken[1:])   # the first one also had to connect
 
 
 def fetch_binance():
@@ -121,8 +154,39 @@ def parse_india(tickers):
             base, quote = pairs[ticker["market"]]
             bid, ask = float(ticker.get("bid") or 0), float(ticker.get("ask") or 0)
             if 0 < bid <= ask:
-                quotes.append({"base": base, "quote": quote, "bid": bid, "ask": ask})
+                quotes.append({"base": base, "quote": quote, "bid": bid, "ask": ask,
+                               "least_fee": RUPEE_FEE if quote == "INR" else COIN_FEE})
     return quotes
+
+
+def parse_rupee_book(name, book):
+    """The best level on each side of one rupee order book, or None if a side is empty."""
+    bids = {float(price): float(size) for price, size in book["bids"].items() if float(size) > 0}
+    asks = {float(price): float(size) for price, size in book["asks"].items() if float(size) > 0}
+    if not bids or not asks or max(bids) > min(asks):
+        return None
+    return {"base": name, "quote": "INR", "bid": max(bids), "ask": min(asks), "bid_size": bids[max(bids)],
+            "ask_size": asks[min(asks)], "least_fee": RUPEE_FEE}
+
+
+def fetch_rupee():
+    """Rupee prices with order sizes. One request per pair, so kept for a few seconds."""
+    def load(name):
+        try:
+            with ask(RUPEE_URL.format(name)) as response:
+                return parse_rupee_book(name, json.load(response))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return None   # the other pairs may still answer
+
+    with rupee_cache["lock"]:
+        if time.monotonic() - rupee_cache["time"] > RUPEE_CACHE_SECONDS or not rupee_cache["quotes"]:
+            names = [name for name in INDIA_ASSETS if name != "INR"]
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                quotes = [quote for quote in pool.map(load, names) if quote]
+            if not quotes:
+                raise RatesUnavailable("CoinDCX sent no rupee order books")
+            rupee_cache.update(time=time.monotonic(), quotes=quotes)
+        return [dict(quote) for quote in rupee_cache["quotes"]]
 
 
 def fetch_india():
@@ -185,6 +249,8 @@ def add_history(quotes):
 def get_quotes(source):
     if source not in SOURCES:
         raise ValueError(f"source must be one of: {', '.join(SOURCES)}")
+    if source == "all":
+        return fetch_binance() + fetch_rupee()
     if source == "binance":
         return fetch_binance()
     if source == "forex":

@@ -1,24 +1,28 @@
-"""python main.py scan [--source binance|forex|india] [--fee 0.001] [--depth]
+"""python main.py scan [--source all|binance|forex|india] [--fee 0.001] [--depth]
 python main.py build
 python main.py serve [--host 127.0.0.1] [--port 8000]
 python main.py record [--minutes 5]
 python main.py page
 python main.py watch [--fee 0.0002] [--minutes 5] [--budget 1000] [--least 0.01]
-                     [--file logs/gaps.csv] [--prices logs/prices.txt]
+                     [--max-loss 5] [--file logs/gaps.csv] [--prices logs/prices.txt]
+python main.py delay
+python main.py sample [--minutes 5] [--folder evidence]
+python main.py evidence [--folder evidence]
 python main.py log [--days 7] [--every 60] [--fee 0.001] [--file logs/prices.csv]
 python main.py study [--file logs/prices.csv]"""
 
 import argparse
+import os
 import subprocess
 import sys
 
-from arbitrage.api import DEFAULT_FEE, make_server, scan
+from arbitrage.api import DEFAULT_FEE, make_server, password_from_environment, scan
 from arbitrage.depth import best_amount, fetch_trades
-from arbitrage import engine
+from arbitrage import engine, evidence
 from arbitrage.logger import log_prices
 from arbitrage.page import saved_page
 from arbitrage.paper import BUDGET, LEAST, fetch_rules
-from arbitrage.rates import SOURCES, RatesUnavailable, fetch_binance, get_quotes
+from arbitrage.rates import SOURCES, RatesUnavailable, fetch_binance, get_quotes, measure_delay
 from arbitrage.record import record
 from arbitrage.stream import PriceStream
 from arbitrage.study import length_of, lifetime_text, read_log, save_study, study
@@ -34,7 +38,7 @@ def main():
     parser = argparse.ArgumentParser(description="Currency arbitrage detector")
     commands = parser.add_subparsers(dest="command", required=True)
     scan_command = commands.add_parser("scan", help="scan once and print loops")
-    scan_command.add_argument("--source", choices=SOURCES, default="binance")
+    scan_command.add_argument("--source", choices=SOURCES, default="all")
     scan_command.add_argument("--fee", type=float, default=DEFAULT_FEE)
     scan_command.add_argument("--depth", action="store_true",
                               help="use several price levels (Binance only)")
@@ -51,8 +55,16 @@ def main():
     watch_command.add_argument("--budget", type=float, default=BUDGET, help="most dollars in one pretend trade")
     watch_command.add_argument("--least", type=float, default=LEAST,
                                help="dollars a gap must promise before it is traded")
+    watch_command.add_argument("--max-loss", type=float, default=5, help="dollars lost before trading stops")
+    watch_command.add_argument("--max-losses", type=int, default=20, help="losing trades in a row before it stops")
     watch_command.add_argument("--file", help="also add each gap to this CSV file")
     watch_command.add_argument("--prices", help="also save every price, for the speed test")
+    commands.add_parser("delay", help="how late an order from this computer reaches Binance")
+    for name, about in (("sample", "add five minutes to the evidence"), ("evidence", "say what the samples prove")):
+        command = commands.add_parser(name, help=about)
+        command.add_argument("--folder", default="evidence")
+        if name == "sample":
+            command.add_argument("--minutes", type=float, default=5)
     log_command = commands.add_parser("log", help="record live scans to a CSV file")
     log_command.add_argument("--days", type=float, default=7)
     log_command.add_argument("--every", type=float, default=60, help="seconds between scans")
@@ -63,7 +75,10 @@ def main():
     options = parser.parse_args()
 
     if options.command == "serve":
-        server = make_server(options.host, options.port)
+        try:
+            server = make_server(options.host, options.port, password_from_environment())
+        except ValueError as error:
+            sys.exit(f"Error: {error}")
         print(f"Open http://{options.host}:{options.port}")
         try:
             server.serve_forever()
@@ -84,7 +99,7 @@ def main():
         print("Wrote docs/index.html")
         return
 
-    if options.command in ("watch", "record") and engine.library is None:
+    if options.command in ("watch", "record", "sample") and engine.library is None:
         sys.exit("Error: this needs the C++ engine. Run: python main.py build")
 
     if options.command == "record":
@@ -97,12 +112,33 @@ def main():
         print("Wrote data/recording.json and docs/index.html")
         return
 
+    if options.command == "delay":
+        try:
+            print(f"An order from here would reach Binance {measure_delay() * 1000:.0f} ms after the price it answers.")
+        except RatesUnavailable as error:
+            sys.exit(f"Error: {error}")
+        return
+
+    if options.command in ("sample", "evidence"):
+        try:
+            if options.command == "sample":
+                print("\n".join(evidence.sample(options.minutes * 60, options.folder)))
+                return
+            text = evidence.conclude(options.folder)
+        except (OSError, ValueError, RatesUnavailable) as error:
+            sys.exit(f"Error: {error}")
+        with open(os.path.join(options.folder, "README.md"), "w", encoding="utf-8") as file:
+            file.write(text)
+        print(text)
+        return
+
     if options.command == "watch":
         try:
-            print("Watching every price. Ctrl+C stops early.")
+            print("Watching every price. Ctrl+C stops early. A file named STOP stops the pretend trading.")
             rules = fetch_rules(fetch_binance())
-            _, summary = watch(PriceStream(), options.fee, options.minutes * 60, options.file, rules,
-                               options.budget, options.least, options.prices)
+            _, summary = watch(PriceStream(), options.fee, options.minutes * 60, options.file, rules, options.prices,
+                               budget=options.budget, least=options.least, here=measure_delay(),
+                               max_loss=options.max_loss, max_in_a_row=options.max_losses)
         except (ValueError, RatesUnavailable) as error:
             sys.exit(f"Error: {error}")
         print("\n".join(summary))

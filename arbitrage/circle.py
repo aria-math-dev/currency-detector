@@ -8,18 +8,69 @@ from arbitrage.formats import colour, day_change, price
 from arbitrage.graph import build_edges
 
 CROWDED = 10    # with more currencies than this, smaller circles and not every pair gets a label
-LABELS = 12     # how many pairs outside the loop get one then
+LABELS = 10     # how many pairs outside the loop get one then
 CENTRE = (480, 412)
 RADIUS = 318
 
 
-def node_size(count):
-    return 36 if count <= CROWDED else 36 * (CROWDED / count) ** 0.6
+# ---------- where things are
+
+def on_circle(angle, radius):
+    return (CENTRE[0] + radius * math.cos(math.radians(angle)),
+            CENTRE[1] + radius * math.sin(math.radians(angle)))
+
+
+def arc(start, end, radius):
+    """Points along the circle from one angle to another."""
+    return [on_circle(start + (end - start) * i / 24, radius) for i in range(25)]
 
 
 def turn_for(distance):
     """How many degrees along the circle this distance is."""
     return math.degrees(distance / RADIUS)
+
+
+class Seats:
+    """Who sits where on the circle, and the curves between them."""
+
+    def __init__(self, names):
+        self.names = names
+        self.count = len(names)
+        self.crowded = self.count > CROWDED
+        self.node = 36 * (CROWDED / self.count) ** 0.6 if self.crowded else 36   # radius of one currency
+        self.angles = {name: -90 + 360 * (i - 1) / self.count for i, name in enumerate(names)}
+        self.places = {name: on_circle(angle, RADIUS) for name, angle in self.angles.items()}
+
+    def turn(self, a, b):
+        """1 if b is the next seat clockwise, -1 if it is the one before, 0 if they are not neighbours."""
+        steps = (self.names.index(b) - self.names.index(a)) % self.count
+        if self.count < 4 or steps not in (1, self.count - 1):
+            return 0
+        return 1 if steps == 1 else -1
+
+    def along(self, a, b, radius, gap_a=0, gap_b=0):
+        """The curve between two neighbours, stopping short by these distances."""
+        turn, start = self.turn(a, b), self.angles[a]
+        return arc(start + turn * turn_for(gap_a), start + turn * (360 / self.count - turn_for(gap_b)), radius)
+
+    def low(self, a, b):
+        """True if the space between two neighbours is in the lower half."""
+        return math.sin(math.radians(self.angles[a] + self.turn(a, b) * 180 / self.count)) > 0
+
+    def across(self, a, b, pull):
+        """A curve through the circle, pulled towards the centre."""
+        start, end = self.places[a], self.places[b]
+        middle = [(start[i] + end[i]) / 2 for i in (0, 1)]
+        control = [middle[i] + (CENTRE[i] - middle[i]) * pull for i in (0, 1)]
+        if math.dist(middle, CENTRE) < 40:   # straight across: bend it a little to one side
+            control = [middle[0] + (end[1] - start[1]) * 0.12, middle[1] - (end[0] - start[0]) * 0.12]
+        points = []
+        for step in range(61):
+            t = step / 60
+            point = tuple((1 - t) ** 2 * start[i] + 2 * t * (1 - t) * control[i] + t ** 2 * end[i] for i in (0, 1))
+            if math.dist(point, start) >= self.node + 3 and math.dist(point, end) >= self.node + 7:
+                points.append(point)
+        return points
 
 
 def choose_names(quotes, loop):
@@ -33,38 +84,7 @@ def choose_names(quotes, loop):
     return loop[-1:] + loop[:-1] + others
 
 
-def seat_angle(seat, count):
-    return -90 + 360 * (seat - 1) / count
-
-
-def on_circle(angle, radius):
-    return (CENTRE[0] + radius * math.cos(math.radians(angle)),
-            CENTRE[1] + radius * math.sin(math.radians(angle)))
-
-
-def arc(start, end, radius):
-    """Points along the circle from one angle to another."""
-    return [on_circle(start + (end - start) * i / 24, radius) for i in range(25)]
-
-
-def bow(start, end, pull, node):
-    """Points along a curve pulled towards the centre, trimmed at both nodes."""
-    middle = [(start[i] + end[i]) / 2 for i in (0, 1)]
-    control = [middle[i] + (CENTRE[i] - middle[i]) * pull for i in (0, 1)]
-    if math.dist(middle, CENTRE) < 40:   # straight across: bend it a little to one side
-        control = [middle[0] + (end[1] - start[1]) * 0.12, middle[1] - (end[0] - start[0]) * 0.12]
-    points = []
-    for step in range(61):
-        t = step / 60
-        point = tuple((1 - t) ** 2 * start[i] + 2 * t * (1 - t) * control[i] + t ** 2 * end[i] for i in (0, 1))
-        if math.dist(point, start) >= node + 3 and math.dist(point, end) >= node + 7:
-            points.append(point)
-    return points
-
-
-def path_data(points):
-    return "M" + "L".join(f"{x:.1f} {y:.1f}" for x, y in points)
-
+# ---------- collecting the picture
 
 class Shapes:
     """Every curve of one view, stored once and reused at each tick."""
@@ -72,32 +92,37 @@ class Shapes:
     def __init__(self, view_id):
         self.view_id = view_id
         self.names = {}
-        self.seats = None     # who sits where; kept so the circle does not jump
+        self.seats = None     # names in order; kept so the circle does not jump
 
     def name(self, points):
-        data = path_data(points)
+        data = "M" + "L".join(f"{x:.1f} {y:.1f}" for x, y in points)
         if data not in self.names:
             self.names[data] = f"way{self.view_id}-{len(self.names)}"
         return self.names[data]
 
     def draw(self):
         paths = "".join(f'<path id="{name}" d="{data}" pathLength="100"/>' for data, name in self.names.items())
-        heads = "".join(arrow_head(f"{kind}-{tone}{self.view_id}", fill, size)
-                        for tone, fill in (("up", "var(--up)"), ("down", "var(--down)"))
-                        for kind, size in (("head", 6), ("big", 3.4)))
+        heads = "".join(arrow_head(f"{kind}-{tone}{self.view_id}", f"var(--{tone})", size)
+                        for tone in ("up", "down") for kind, size in (("head", 6), ("big", 3.4)))
         return (f'<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>{paths}{heads}'
                 f'{arrow_head(f"grey{self.view_id}", "#7d8390", 7)}</defs></svg>')
+
+
+def arrow_head(name, fill, size):
+    return (f'<marker id="{name}" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="{size}" '
+            f'markerHeight="{size}" orient="auto"><path d="M0 .5L10 5L0 9.5z" fill="{fill}"/></marker>')
 
 
 class Drawing:
     """Collects one tick of the graph and keeps track of where labels are."""
 
-    def __init__(self, shapes, tone):
+    def __init__(self, shapes, seats, tone):
         self.shapes = shapes
+        self.seats = seats
         self.tone = tone
         self.grey = self.strong = self.thin = self.words = self.pulses = ""
-        self.taken = []     # places no other label may cover
-        self.waiting = []   # labels whose place is chosen at the end
+        self.taken = list(seats.places.values())   # places no other label may cover
+        self.waiting = []                          # labels whose place is chosen at the end
 
     def line(self, points, extra):
         return f'<use href="#{self.shapes.name(points)}" {extra}/>'
@@ -108,6 +133,22 @@ class Drawing:
             points, part = points[::-1], 1 - part
         self.words += (f'<text class="{style}" dy="{lift}"><textPath href="#{self.shapes.name(points)}" '
                        f'startOffset="{100 * part:.0f}%">{text}</textPath></text>')
+
+    def write_waiting(self, layout):
+        """Give every waiting label a place. The same layout always gets the same places.
+
+        Finding them is the slowest part of the screen, so the answers are kept.
+        """
+        parts = label_places.get(layout)
+        if parts is None:
+            parts = spread_labels([points for points, _, _ in self.waiting], self.taken)
+            if len(label_places) > 200:
+                label_places.clear()   # another visitor may do this too, so parts is kept here
+            label_places[layout] = parts
+        for (points, label, lift), part in zip(self.waiting, parts):
+            self.write(points, label, "thin", part, lift)
+            self.taken += label_spots(points, part)
+        self.waiting = []
 
 
 label_places = {}   # graph layout -> where its labels go
@@ -145,6 +186,8 @@ def spread_labels(curves, fixed):
     return [steps[place] for place in chosen]
 
 
+# ---------- the loop
+
 def trend_mark(quote):
     """Small arrow: is this pair up or down since the start of its day?"""
     change = day_change(quote)
@@ -154,147 +197,126 @@ def trend_mark(quote):
     return f'<tspan fill="var(--{tone})"> {"↗" if tone == "up" else "↘"}</tspan>'
 
 
-def arrow_head(name, tone, size):
-    return (f'<marker id="{name}" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="{size}" '
-            f'markerHeight="{size}" orient="auto"><path d="M0 .5L10 5L0 9.5z" fill="{tone}"/></marker>')
+def draw_neighbours(art, source, target, label, back):
+    """A trade between two neighbours: along the circle, with the way back inside it."""
+    seats, end = art.seats, f"-{art.tone}{art.shapes.view_id}"
+    outer = seats.along(source, target, RADIUS + 10, seats.node + 5, seats.node + 15)
+    art.strong += art.line(outer, f'stroke-width="6" marker-end="url(#big{end})"')
+    art.pulses += art.line(outer, 'class="pulse" stroke-width="4"')
+    art.write(seats.along(source, target, RADIUS + 27), label, "rate", lift=12 if seats.low(source, target) else 0)
+
+    art.thin += art.line(seats.along(target, source, RADIUS - 9, seats.node + 7, seats.node + 12),
+                         f'stroke-width="2" marker-end="url(#head{end})"')
+    # Its boxed label sits between the two circles, or below them if there is no room.
+    radius = RADIUS - (seats.node + 20 if seats.crowded else 33)
+    half = min(16, 180 / seats.count - turn_for(6), math.degrees((len(back) + 2) * 4.3 / radius))
+    middle = seats.angles[source] + seats.turn(source, target) * 180 / seats.count
+    art.words += art.line(arc(middle - half, middle + half, radius),
+                          f'class="box" fill="none" stroke="var(--{art.tone})" stroke-opacity=".42" stroke-width="26"')
+    art.write(seats.along(source, target, radius), back, "rate box", lift=6)
+    art.taken += [on_circle(middle + shift * half, radius) for shift in (-1, 0, 1)]
 
 
-def draw_loop(art, trades, seats, rates, by_pair):
-    count = len(seats)
-    node = node_size(count)
-    places = {name: on_circle(seat_angle(i, count), RADIUS) for i, name in enumerate(seats)}
-    # Labels on the inside sit between the circles, or below them if there is no room.
-    inside = RADIUS - 33 if count <= CROWDED else RADIUS - node - 20
+def draw_across(art, source, target, label):
+    """A trade that cuts through the circle."""
+    points = art.seats.across(source, target, 0.35)
     end = f"-{art.tone}{art.shapes.view_id}"
-    for source, target in trades:
-        quote = by_pair[frozenset((source, target))]
-        label = f"{escape(source)} {price(rates[(source, target)])}{trend_mark(quote)}"
-        a, b = seats.index(source), seats.index(target)
-        if (b - a) % count not in (1, count - 1) or count < 4:
-            # The trade that closes the loop cuts across the circle.
-            points = bow(places[source], places[target], 0.35, node)
-            art.strong += art.line(points, f'stroke-width="2.6" marker-end="url(#head{end})"')
-            art.pulses += art.line(points, 'class="pulse" stroke-width="2.6"')
-            art.waiting.append((points, label, -8))
-            continue
-        start = seat_angle(a, count)
-        turn = 1 if (b - a) % count == 1 else -1   # clockwise or not
-        stop = start + turn * 360 / count
-        below = math.sin(math.radians((start + stop) / 2)) > 0
-        outer = arc(start + turn_for(node + 5) * turn, stop - turn_for(node + 15) * turn, RADIUS + 10)
-        art.strong += art.line(outer, f'stroke-width="6" marker-end="url(#big{end})"')
-        art.pulses += art.line(outer, 'class="pulse" stroke-width="4"')
-        art.write(arc(start, stop, RADIUS + 27), label, "rate", lift=12 if below else 0)
-
-        # The same pair traded the other way: thin, inside, with a boxed label.
-        art.thin += art.line(arc(stop - turn_for(node + 7) * turn, start + turn_for(node + 12) * turn, RADIUS - 9),
-                             f'stroke-width="2" marker-end="url(#head{end})"')
-        back = price(rates[(target, source)])
-        half = min(16, 180 / count - turn_for(6), (len(back) + 6) * 4.3 / inside * 57.3)
-        middle = (start + stop) / 2
-        art.words += art.line(arc(middle - half, middle + half, inside),
-                              f'class="box" fill="none" stroke="var(--{art.tone})" stroke-opacity=".42" '
-                              f'stroke-width="26"')
-        art.write(arc(start, stop, inside), f"{escape(target)} {back}", "rate box", lift=6)
-        art.taken.append(on_circle(middle, inside))
+    art.strong += art.line(points, f'stroke-width="2.6" marker-end="url(#head{end})"')
+    art.pulses += art.line(points, 'class="pulse" stroke-width="2.6"')
+    art.waiting.append((points, label, -8))
+    return points
 
 
-def pair_line(quote, seats, places):
-    """The line of one pair, and the curve its label follows if that is not the same one."""
-    count, node = len(seats), node_size(len(seats))
-    a, b = seats.index(quote["base"]), seats.index(quote["quote"])
-    if (b - a) % count in (1, count - 1) and count > 4:
-        start = seat_angle(a, count)
-        step = 360 / count if (b - a) % count == 1 else -360 / count
-        turn = 1 if step > 0 else -1
-        points = arc(start + turn_for(node + 5) * turn, start + step - turn_for(node + 8) * turn, RADIUS)
-        below = math.sin(math.radians(start + step / 2)) > 0
-        return points, arc(start, start + step, RADIUS + (24 if below else 12))
-    return bow(places[quote["base"]], places[quote["quote"]], 0.3, node), None
+# ---------- all the other pairs
+
+def pair_curve(quote, seats):
+    a, b = quote["base"], quote["quote"]
+    if seats.turn(a, b) and seats.count > 4:
+        return seats.along(a, b, RADIUS, seats.node + 5, seats.node + 8)
+    return seats.across(a, b, 0.3)
 
 
-def draw_pair_lines(art, quotes, seats, places):
+def draw_pair_lines(art, quotes):
     """A grey line for each pair. Only the biggest riser and the biggest faller get a colour."""
     changes = [day_change(quote) or 0 for quote in quotes]
     for quote, change in zip(quotes, changes):
-        line = "#6b717e"
+        fill = "#6b717e"
         if change > 0 and change == max(changes):
-            line = "var(--bar-up)"
+            fill = "var(--bar-up)"
         elif change < 0 and change == min(changes):
-            line = "var(--bar-down)"
-        points, _ = pair_line(quote, seats, places)
-        art.grey += art.line(points, f'stroke="{line}" marker-end="url(#grey{art.shapes.view_id})"')
+            fill = "var(--bar-down)"
+        art.grey += art.line(pair_curve(quote, art.seats),
+                             f'stroke="{fill}" marker-end="url(#grey{art.shapes.view_id})"')
 
 
 def choose_labels(quotes, seats):
     """All pairs, or the ones that moved most today if there are too many to label."""
     pairs = [(quote["base"], quote["quote"]) for quote in quotes]
-    count = len(seats)
-    if count <= CROWDED:
+    if not seats.crowded:
         return set(pairs)
     # Neighbours have no room for a label between them.
-    apart = [i for i, (a, b) in enumerate(pairs) if (seats.index(a) - seats.index(b)) % count not in (1, count - 1)]
+    apart = [i for i, (a, b) in enumerate(pairs) if not seats.turn(a, b)]
     moved = sorted(apart, key=lambda i: -abs(day_change(quotes[i]) or 0))
     return {pairs[i] for i in moved[:LABELS]}
 
 
-def draw_moment(shapes, quotes, path, fee, labelled):
+def label_pair(art, quote, rate):
+    a, b, seats = quote["base"], quote["quote"], art.seats
+    label = f"{escape(a)} -&gt; {price(rate)}{trend_mark(quote)}"
+    if seats.turn(a, b) and seats.count > 4:
+        rim = seats.along(a, b, RADIUS + (24 if seats.low(a, b) else 12))
+        art.write(rim, label, "thin")
+        art.taken += label_spots(rim, 0.5)
+    else:
+        art.waiting.append((pair_curve(quote, seats), label, -6))
+
+
+# ---------- one tick, and all of them
+
+def draw_moment(shapes, seats, quotes, path, fee, labelled):
     """The whole graph at one tick."""
-    loop = path[:-1] if path else []
-    seats = shapes.seats
-    count = len(seats)
-    node = node_size(count)
-    places = {name: on_circle(seat_angle(i, count), RADIUS) for i, name in enumerate(seats)}
     edges = build_edges(quotes, fee)
     rates = {}
     for edge in edges:
         trade = (edge.source, edge.target)
         rates[trade] = max(edge.rate, rates.get(trade, 0))
+    trades = list(zip(path, path[1:])) if path else []
     by_pair = {frozenset((quote["base"], quote["quote"])): quote for quote in quotes}
-    tone = colour(reprice(path, edges)) if path else "up"
-    trades = [(path[i], path[i + 1]) for i in range(len(loop))]
 
-    art = Drawing(shapes, tone)
-    art.taken = list(places.values())
-    draw_loop(art, trades, seats, rates, by_pair)
+    art = Drawing(shapes, seats, colour(reprice(path, edges)) if path else "up")
+    through = []   # where the loop cuts through the circle
+    for source, target in trades:
+        mark = trend_mark(by_pair[frozenset((source, target))])
+        label = f"{escape(source)} {price(rates[(source, target)])}{mark}"
+        if seats.turn(source, target):
+            draw_neighbours(art, source, target, label, f"{escape(target)} {price(rates[(target, source)])}")
+        else:
+            through += draw_across(art, source, target, label)[8:-8:6]
+
+    # The loop's own labels choose first. The rest then keep away from its lines too.
+    layout = (tuple(seats.names), tuple(trades))
+    art.write_waiting(layout)
+    art.taken += through
 
     used = {frozenset(trade) for trade in trades}
     others = [quote for quote in quotes if frozenset((quote["base"], quote["quote"])) not in used]
-    if count <= CROWDED:
-        draw_pair_lines(art, others, seats, places)
-    others = [quote for quote in others if (quote["base"], quote["quote"]) in labelled]
-    for quote in others:
-        label = (f"{escape(quote['base'])} -&gt; {price(rates[(quote['base'], quote['quote'])])}"
-                 f"{trend_mark(quote)}")
-        points, rim = pair_line(quote, seats, places)
-        if rim:
-            art.write(rim, label, "thin")
-            art.taken += label_spots(rim, 0.5)
-        else:
-            art.waiting.append((points, label, -6))
-
-    # The same loop always gets the same label places, so labels stay still.
-    # Finding them is the slowest part of the screen, so the answers are kept.
-    layout = (tuple(seats), tuple(trades), tuple((quote["base"], quote["quote"]) for quote in others))
-    parts = label_places.get(layout)
-    if parts is None:
-        parts = spread_labels([points for points, _, _ in art.waiting], art.taken)
-        if len(label_places) > 200:
-            label_places.clear()   # another visitor may do this too, so parts is kept here
-        label_places[layout] = parts
-    for (points, label, lift), part in zip(art.waiting, parts):
-        art.write(points, label, "thin", part, lift)
+    if not seats.crowded:
+        draw_pair_lines(art, others)
+    shown = [quote for quote in others if (quote["base"], quote["quote"]) in labelled]
+    for quote in shown:
+        label_pair(art, quote, rates[(quote["base"], quote["quote"])])
+    art.write_waiting((*layout, tuple((quote["base"], quote["quote"]) for quote in shown)))
 
     nodes = rings = names = ""
-    for name, (x, y) in places.items():
-        spot = f'cx="{x:.1f}" cy="{y:.1f}" r="{node:.1f}"'
-        if name in loop:
+    for name, (x, y) in seats.places.items():
+        spot = f'cx="{x:.1f}" cy="{y:.1f}" r="{seats.node:.1f}"'
+        if trades and name in path:
             rings += f'<circle {spot} fill="#171b23" stroke-width="4"/>'
         else:
             nodes += f'<circle {spot} fill="#242833" stroke="#6b717e" stroke-width="2"/>'
         names += f'<text class="name" x="{x:.1f}" y="{y + 7:.1f}">{escape(name)}</text>'
     return (f'<g fill="none" stroke-width="1.5">{art.grey}</g>{nodes}'
-            f'<g class="glow" fill="none" stroke="var(--{tone})" style="--tone:var(--{tone})">'
+            f'<g class="glow" fill="none" stroke="var(--{art.tone})" style="--tone:var(--{art.tone})">'
             f"{art.strong}{art.thin}{rings}</g>{art.pulses}{art.words}{names}")
 
 
@@ -304,18 +326,18 @@ def draw_graph(shapes, moments, answers, fee):
         # The loop that is best most often sits together. The others cut across the circle.
         loops = [tuple(answer.path[:-1]) for answer in answers if answer.path]
         shapes.seats = choose_names(moments[0], list(max(loops, key=loops.count, default=())))
-    count = len(shapes.seats)
-    labelled = choose_labels(moments[0], shapes.seats)
-    scenes = [draw_moment(shapes, quotes, answer.path, fee, labelled) for quotes, answer in zip(moments, answers)]
+    seats = Seats(shapes.seats)
+    labelled = choose_labels(moments[0], seats)
+    scenes = [draw_moment(shapes, seats, quotes, answer.path, fee, labelled)
+              for quotes, answer in zip(moments, answers)]
     if len(scenes) > 1:
         scenes = [f'<g class="scene" style="--i:{i}">{scene}</g>' for i, scene in enumerate(scenes)]
     behind = ""
-    if count > CROWDED:   # so many lines that they are drawn once, faintly, behind every tick
-        art = Drawing(shapes, "up")
-        places = {name: on_circle(seat_angle(i, count), RADIUS) for i, name in enumerate(shapes.seats)}
-        draw_pair_lines(art, moments[0], shapes.seats, places)
+    if seats.crowded:   # so many lines that they are drawn once, faintly, behind every tick
+        art = Drawing(shapes, seats, "up")
+        draw_pair_lines(art, moments[0])
         behind = f'<g fill="none" stroke-width="1.2" opacity=".45">{art.grey}</g>'
-    return (f'<div class="graph{" crowded" if count > CROWDED else ""}" id="graph{shapes.view_id}">'
+    return (f'<div class="graph{" crowded" if seats.crowded else ""}" id="graph{shapes.view_id}">'
             f'<svg viewBox="0 0 960 812" role="img" '
             f'aria-label="Currencies in a circle, with an arrow and a rate for each trade">'
             f'{behind}{"".join(scenes)}</svg></div>')

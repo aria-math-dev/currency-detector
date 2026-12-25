@@ -10,6 +10,9 @@ disappears and the detector reports profit nobody could collect.
 
 Quotes may include bid_size and ask_size: how much of the BASE currency is
 available at that price. Each edge stores its limit in its own source currency.
+
+A quote may also have a least_fee: what its own exchange charges per trade.
+Then that is used instead of a lower fee, except when fees are left out.
 """
 
 import math
@@ -63,6 +66,9 @@ def build_edges(quotes, fee=0.0):
         ask = read_price(quote, "ask")
         bid_size = read_size(quote, "bid_size")
         ask_size = read_size(quote, "ask_size")
+        least_fee = quote.get("least_fee", 0)
+        if isinstance(least_fee, bool) or not isinstance(least_fee, (int, float)) or not 0 <= least_fee < 1:
+            raise ValueError("least_fee must be at least 0 and less than 1")
         if base == other:
             raise ValueError(f"{base} is quoted against itself")
         if ask < bid:
@@ -73,6 +79,7 @@ def build_edges(quotes, fee=0.0):
         if ask_size is not None:
             buy_capacity = ask_size * ask
 
-        edges.append(Edge(base, other, bid * (1 - fee), bid_size))
-        edges.append(Edge(other, base, (1 / ask) * (1 - fee), buy_capacity))
+        cost = max(fee, least_fee) if fee > 0 else 0
+        edges.append(Edge(base, other, bid * (1 - cost), bid_size))
+        edges.append(Edge(other, base, (1 / ask) * (1 - cost), buy_capacity))
     return edges

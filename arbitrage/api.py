@@ -1,34 +1,46 @@
 """REST API built on Python's own http.server.
 
-GET  /             trading screen, ?source=binance&fee=0.0001
+GET  /             trading screen, ?source=all&fee=0.0001
 GET  /health
 GET  /rates?source=forex
 GET  /arbitrage?source=india&fee=0.001&max_loops=5
 POST /arbitrage    {"quotes": [{"base","quote","bid","ask"}], "fee": 0.001}
-                   optional per quote: "bid_size", "ask_size" (in base currency)
+                   optional per quote: "bid_size", "ask_size" (in base currency), "least_fee"
+
+Only this computer can connect, unless a password is set in the environment
+variable ARBITRAGE_PASSWORD. Then the browser asks for it (any user name).
 """
 
+import base64
+import hmac
+import ipaddress
 import json
+import os
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from arbitrage.engine import find_arbitrage
-from arbitrage.formats import middle_price
 from arbitrage.graph import build_edges
-from arbitrage.page import (PAGE_END, RECORDED, SOURCES, error_page, finished_page, get_moments,
-                            live_update, page_start)
-from arbitrage.rates import RatesUnavailable, add_day_prices, add_history, get_quotes
+from arbitrage.page import PAGE_END, RECORDED, SOURCES, error_page, finished_page, get_moments, page_start
+from arbitrage.rates import RatesUnavailable, add_day_prices, add_history, fetch_rupee, get_quotes
+from arbitrage.screens import Busy, Screens
 from arbitrage.stream import PriceStream
 
 DEFAULT_FEE = 0.001          # 0.1% per trade
 MAX_BODY_BYTES = 200_000
 MAX_QUOTES = 500
-STREAM_SECONDS = {"binance": 1, "forex": 3, "india": 3}   # between updates of the live screen
+STREAM_SECONDS = {"all": 1, "forex": 3, "india": 3}   # between updates of the live screen
 STREAM_UPDATES = 180
+SAFE_HEADERS = {
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; "
+                               "font-src https://fonts.gstatic.com; form-action 'self'; base-uri 'none'; "
+                               "frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
 
 prices = {"stream": None, "lock": threading.Lock()}
+screens = Screens()
 newest = {}   # source -> (when, quotes), so that many visitors cause one request
 
 
@@ -41,7 +53,7 @@ def price_stream():
 
 
 def live_quotes(source):
-    if source != "binance":
+    if source != "all":
         when, quotes = newest.get(source, (0, None))
         if time.monotonic() - when > 2 or quotes is None:
             quotes = get_quotes(source)
@@ -49,10 +61,13 @@ def live_quotes(source):
         return [dict(quote) for quote in quotes]
     # While the stream is connecting or down, ask for the prices the ordinary way.
     quotes = price_stream().quotes() or get_quotes("binance")
-    add_history(add_day_prices(quotes))
     if not quotes:
         raise RatesUnavailable("Binance sent no prices")
-    return quotes
+    add_history(add_day_prices(quotes))
+    try:
+        return quotes + fetch_rupee()
+    except RatesUnavailable:
+        return quotes   # better without the rupee than no screen at all
 
 
 def scan(quotes, fee=DEFAULT_FEE, max_loops=5):
@@ -69,10 +84,37 @@ def scan(quotes, fee=DEFAULT_FEE, max_loops=5):
 class Handler(BaseHTTPRequestHandler):
     timeout = 30   # seconds a silent visitor may keep a connection open
 
+    def end_headers(self):
+        for name, value in SAFE_HEADERS.items():
+            self.send_header(name, value)
+        super().end_headers()
+
+    def allowed(self):
+        """True, or else the browser was told to ask for the password."""
+        password = self.server.password
+        if password is None:
+            return True
+        kind, _, code = self.headers.get("Authorization", "").partition(" ")
+        try:
+            given = base64.b64decode(code, validate=True).partition(b":")[2] if kind == "Basic" else b""
+        except ValueError:
+            given = b""
+        if hmac.compare_digest(given, password.encode()):
+            return True
+        time.sleep(1)   # makes guessing slow
+        self.close_connection = True
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="Currency arbitrage detector", charset="UTF-8"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return False
+
     def do_GET(self):
+        if not self.allowed():
+            return
         url = urlparse(self.path)
         query = {key: values[0] for key, values in parse_qs(url.query).items()}
-        source = query.get("source", "binance")
+        source = query.get("source", "all")
 
         if url.path == "/":
             self.answer_page(source, query.get("fee", "0"), "pause" in query)
@@ -88,6 +130,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(404, {"error": "not found"})
 
     def do_POST(self):
+        if not self.allowed():
+            return
         if urlparse(self.path).path != "/arbitrage":
             self.close_connection = True
             self.send_json(404, {"error": "not found"})
@@ -111,44 +155,51 @@ class Handler(BaseHTTPRequestHandler):
             build_edges([], fee)   # refuse a bad fee before asking for prices
             if source in RECORDED:
                 moments = get_moments(source)
+            elif paused:
+                moments = [live_quotes(source)]
             else:
-                quotes = live_quotes(source)
-                if not paused:
-                    self.stream(source, quotes, fee)
-                    return
-                moments = [quotes]
+                self.stream(source, fee)
+                return
             self.send(200, "text/html; charset=utf-8", finished_page(source, moments, fee))
         except ValueError as error:
             self.send(400, "text/html; charset=utf-8", error_page(error))
         except RatesUnavailable as error:
             self.send(502, "text/html; charset=utf-8", error_page(error))
+        except Busy as error:
+            self.send(503, "text/html; charset=utf-8", error_page(error))
 
-    def stream(self, source, quotes, fee):
-        """Keep the page open and add a fresh screen every few seconds."""
-        self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
+    def stream(self, source, fee):
+        """Keep the page open and add every update of the shared screen to it."""
+        def speed():
+            return price_stream().speed() if source == "all" else 0
+
+        screen = screens.enter(source, fee, live_quotes, speed, STREAM_SECONDS[source])
         try:
+            update = screen.after(-1)   # an error here still gets a proper error page
+            if update is None:
+                raise RatesUnavailable("the prices did not arrive in time")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
             self.wfile.write(page_start().encode())
-            seats = None
-            for count in range(STREAM_UPDATES):
-                speed = price_stream().speed() if source == "binance" else 0
-                html, seats = live_update(source, count, quotes, fee, seats, speed)
-                self.wfile.write(html.encode())
+            shown = None
+            for _ in range(STREAM_UPDATES):
+                number, html = update
+                self.wfile.write(html)
+                if shown is not None:
+                    self.wfile.write(f"<style>#view{shown}{{display:none}}</style>".encode())
                 self.wfile.flush()
-                time.sleep(STREAM_SECONDS[source])
-                before = {(quote["base"], quote["quote"]): middle_price(quote) for quote in quotes}
-                try:
-                    quotes = live_quotes(source)
-                except RatesUnavailable:
-                    continue   # keep showing the last prices and try again
-                for quote in quotes:
-                    quote["last"] = before.get((quote["base"], quote["quote"]))
+                shown = number
+                update = screen.after(number)
+                if update is None:
+                    break
             # Start a new page now and then, so old screens do not pile up in the browser.
-            self.wfile.write(f'<meta http-equiv="refresh" content="0">{PAGE_END}'.encode())
-        except ConnectionError:
+            self.wfile.write(f'<meta http-equiv="refresh" content="1">{PAGE_END}'.encode())
+        except OSError:
             pass   # the browser left
+        finally:
+            screens.leave()
 
     def answer(self, work):
         """Run work() and turn its result or error into a response."""
@@ -173,5 +224,28 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-def make_server(host="127.0.0.1", port=8000):
-    return ThreadingHTTPServer((host, port), Handler)
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 128   # visitors who may arrive at the same moment
+    password = None
+
+
+def only_this_computer(host):
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def make_server(host="127.0.0.1", port=8000, password=None):
+    if not password and not only_this_computer(host):
+        raise ValueError("others could connect, so set a password first, in ARBITRAGE_PASSWORD")
+    server = Server((host, port), Handler)
+    server.password = password or None
+    return server
+
+
+def password_from_environment():
+    return os.environ.get("ARBITRAGE_PASSWORD")

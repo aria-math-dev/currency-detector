@@ -1,0 +1,52 @@
+name: Collect evidence
+
+# Watches live prices for five minutes every hour and adds the result to the
+# branch "evidence". It stops by itself on LAST_DAY. To stop it earlier:
+# Actions > Collect evidence > ... > Disable workflow.
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+env:
+  LAST_DAY: "2027-01-02"
+
+permissions:
+  contents: write
+
+concurrency: evidence
+
+jobs:
+  sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Is the week over?
+        id: week
+        run: if [[ "$(date -u +%F)" < "$LAST_DAY" ]]; then echo "go=yes" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/checkout@v4
+        if: steps.week.outputs.go
+      - name: Get what was collected before
+        if: steps.week.outputs.go
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch --depth 1 origin evidence; then
+            git worktree add -B evidence evidence FETCH_HEAD
+          else
+            git worktree add --detach evidence
+            cd evidence
+            git checkout --orphan evidence
+            git rm -rfq .
+          fi
+      - name: Watch five minutes and add the result
+        if: steps.week.outputs.go
+        run: |
+          python3 main.py build
+          python3 main.py sample --minutes 5 --folder evidence
+          python3 main.py evidence --folder evidence
+          cd evidence
+          git add runs.csv gaps.csv README.md
+          git commit -m "Add a sample"
+          git push origin evidence
+          echo "::notice title=Evidence::$(tr '\n' ';' < README.md)"

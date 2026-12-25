@@ -1,11 +1,15 @@
+import io
 import itertools
+import json
 import random
 import unittest
+from unittest.mock import patch
 
 from arbitrage.detector import reprice
 from arbitrage.engine import break_even_fee, find_arbitrage
 from arbitrage.graph import build_edges
-from arbitrage.rates import load_file, parse_binance, parse_forex, parse_india
+from arbitrage.rates import (RUPEE_FEE, fetch_rupee, load_file, parse_binance, parse_forex, parse_india,
+                             rupee_cache)
 
 
 def q(base, quote, bid, ask):
@@ -156,6 +160,16 @@ class InputTests(unittest.TestCase):
             with self.subTest(quote=quote), self.assertRaises(ValueError):
                 build_edges([quote])
 
+    def test_an_exchange_with_a_higher_fee(self):
+        quotes = [{**q("BTC", "INR", 100, 100), "least_fee": 0.005}, q("BTC", "USDT", 100, 100)]
+        rates = [edge.rate for edge in build_edges(quotes, 0.001)]
+        self.assertAlmostEqual(rates[0], 99.5)
+        self.assertAlmostEqual(rates[2], 99.9)
+        self.assertEqual(build_edges(quotes, 0)[0].rate, 100)   # "no fee" means none at all
+        self.assertAlmostEqual(build_edges(quotes, 0.01)[0].rate, 99)
+        with self.assertRaises(ValueError):
+            build_edges([{**quotes[1], "least_fee": 1}], 0)
+
     def test_bad_fee(self):
         for fee in (-0.1, 1, float("nan")):
             with self.assertRaises(ValueError):
@@ -173,7 +187,25 @@ class InputTests(unittest.TestCase):
     def test_parse_india(self):
         tickers = [{"market": "BTCINR", "bid": "4855533.8", "ask": "4870788"}, {"market": "BTCUSDT", "bid": "0", "ask": 5},
                    {"market": "ACEINR", "bid": "6", "ask": "7"}, {"market": "ETHINR", "bid": None, "ask": None}]
-        self.assertEqual(parse_india(tickers), [q("BTC", "INR", 4855533.8, 4870788)])
+        self.assertEqual(parse_india(tickers), [{**q("BTC", "INR", 4855533.8, 4870788), "least_fee": RUPEE_FEE}])
+
+    def test_rupee_order_books(self):
+        # The start of a real BTC/INR order book of CoinDCX, 25 December 2026.
+        book = {"timestamp": 1798168960119, "asks": {"4840557.6": "0.004484", "4840557.5": "0.058931", "4840000": "0"},
+                "bids": {"4812272.3": "0.006740", "4813259.9": "0.005520"}}
+
+        def answer(request, timeout):
+            if "BTC_INR" not in request.full_url:
+                raise OSError("no such pair")
+            return io.BytesIO(json.dumps(book).encode())
+
+        self.addCleanup(rupee_cache.update, time=0, quotes=[])
+        with patch("arbitrage.rates.urllib.request.urlopen", side_effect=answer) as web:
+            quotes = fetch_rupee()
+            self.assertEqual(fetch_rupee(), quotes)
+        self.assertEqual(web.call_count, 12)   # once per pair, then from memory
+        self.assertEqual(quotes, [{**q("BTC", "INR", 4813259.9, 4840557.5), "bid_size": 0.00552,
+                                   "ask_size": 0.058931, "least_fee": RUPEE_FEE}])
 
     def test_parse_binance(self):
         tickers = [

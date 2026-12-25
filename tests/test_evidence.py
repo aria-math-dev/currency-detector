@@ -1,0 +1,67 @@
+import os
+import random
+import tempfile
+import unittest
+
+from arbitrage import evidence
+from arbitrage.evidence import GAP_COLUMNS, RUN_COLUMNS, add_rows, best_choice, conclude, gap_rows, total
+from arbitrage.paper import PaperTrader
+from tests.test_paper import PATH, market
+
+
+def gap(promised, trades, result):
+    names = "ABCDEFGH"
+    row = dict.fromkeys(GAP_COLUMNS[3:], result)
+    return {"time_utc": "2026-12-25T10:00:00", "path": ">".join(names[:trades] + "A"), "promised": promised, **row}
+
+
+def text_rows(rows):
+    return [{key: str(value) for key, value in row.items()} for row in rows]
+
+
+class EvidenceTests(unittest.TestCase):
+    def test_rows_of_a_trader(self):
+        trader = PaperTrader(0, here=0.03)
+        trader.look(0, [(-0.00995, PATH)], market())
+        trader.settle(5, market())
+        trader.look(6, [], market())
+        trader.look(7, [(-0.00995, PATH)], market())
+        trader.forget()   # only the trip without delay had ended
+        first, second = gap_rows(trader)
+        self.assertEqual(first["path"], "USDT>ETH>BTC>USDT")
+        self.assertAlmostEqual(first["at_here"], 5)
+        self.assertEqual(set(second) & set(GAP_COLUMNS[3:]), {"at_0_ms"})
+
+    def test_total_and_choice(self):
+        gaps = text_rows([gap(0.01, 3, -1), gap(0.01, 6, -2), gap(0.3, 6, 4), gap(0.3, 3, -1)])
+        gaps[3]["at_10_ms"] = ""   # the connection broke, so nobody knows
+        self.assertEqual(total(gaps, "at_10_ms"), (1, 3))
+        self.assertEqual(total(gaps, "at_10_ms", 0.1), (4, 1))
+        self.assertEqual(total(gaps, "at_10_ms", 0, 3), (-1, 1))
+        self.assertEqual(best_choice(gaps, "at_10_ms")[1], 99)
+
+    def test_conclusion(self):
+        random.seed(2)
+        with tempfile.TemporaryDirectory() as folder:
+            def run(day, gaps, rupee):
+                add_rows(os.path.join(folder, "runs.csv"), RUN_COLUMNS, [dict(zip(RUN_COLUMNS, (
+                    f"2026-12-{day}T10:00:00+00:00", 300, 1000, 20.5, len(gaps), 91.2, rupee, 0)))])
+                add_rows(os.path.join(folder, "gaps.csv"), GAP_COLUMNS, gaps)
+            run(25, [gap(0.02, 3, 0.5)] * 3, 0.18)
+            text = conclude(folder)
+            self.assertIn("1 sample on 1 day,", text)
+            self.assertIn("Not enough gaps yet", text)
+            # Large gaps pay in the first half and lose in the second: the trap this table is for.
+            run(26, [gap(0.02, 3, -0.1)] * 30 + [gap(0.5, 3, 1)] * 7, "")
+            run(27, [gap(0.5, 3, -1)] * 40, 0.2)
+            text = conclude(folder)
+        self.assertIn("3 samples on 3 days, 15 minutes", text)
+        self.assertIn("| 91 ms, measured from the computer that took the samples | 80 |", text)
+        self.assertIn("| +7.00 (7 gaps) | \u221240.00 (40 gaps) |", text)
+        self.assertIn("rupee and Binance together: 0.2% (median 0.2%, 2 samples)", text)
+        self.assertIn("2 of 3 |", text)
+
+    def test_no_prices_from_a_market(self):
+        def down():
+            raise evidence.RatesUnavailable("closed")
+        self.assertEqual(evidence.best_fee(down), "")

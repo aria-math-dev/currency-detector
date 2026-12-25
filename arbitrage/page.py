@@ -3,7 +3,7 @@
 saved_page()    a file with several ready-made views, for hosting without a server
 live_page()     one view, made fresh for a request to the REST server
 page_start()    the top of a page that never ends, followed by a live_update()
-                every few seconds; each update hides the one before it
+                every few seconds; each one takes the place of the last
 
 How the saved page moves: it holds real prices recorded tick by tick (see
 record.py), and CSS shows each tick in turn. See turns().
@@ -25,13 +25,13 @@ from arbitrage.record import load_recording, unpack
 from arbitrage.study import load_study
 
 # source: (menu text, title of the rate feed)
-SOURCES = {"binance": ("Live crypto, Binance", "LIVE BINANCE RATES"),
+SOURCES = {"all": ("Live crypto and rupee", "LIVE BINANCE AND RUPEE RATES"),
            "forex": ("Live forex, bank rates", "LIVE FOREX RATES"),
-           "india": ("Live rupee, CoinDCX", "LIVE RUPEE RATES"),
-           "recorded": ("Recorded crypto, Binance", "BINANCE"),
+           "india": ("Live CoinDCX, India", "LIVE COINDCX RATES"),
+           "recorded": ("Recorded crypto and rupee", "BINANCE AND RUPEE"),
            "recorded-forex": ("Recorded forex, bank rates", "FOREX"),
-           "recorded-india": ("Recorded rupee, CoinDCX", "RUPEE MARKET")}
-RECORDED = {"recorded": "binance", "recorded-forex": "forex", "recorded-india": "india"}
+           "recorded-india": ("Recorded CoinDCX, India", "COINDCX")}
+RECORDED = {"recorded": "all", "recorded-forex": "forex", "recorded-india": "india"}
 FEES = (0, 0.0001, 0.001)
 
 TICK = 1.2                # seconds each recorded tick is shown
@@ -104,7 +104,7 @@ def draw_view(source, moments, fee, view_id, menu, controls, seats=None):
     status = turns([f"<dl>{status_numbers(answer, tick)}</dl>" for tick, answer in zip(moments, answers)])
     loops = turns([draw_loops(answer.ranked, answer.finished, answer.currencies) for answer in answers])
     proof = turns([draw_proof(answer.path, answer.edges, answer.cycle) or "<section></section>" for answer in answers])
-    study = draw_study(load_study()) if source == "binance" else ""
+    study = draw_study(load_study()) if source == "all" else ""
     if source == "recorded":
         study = draw_paper(load_recording()["paper"])
     shapes_used = shapes.draw()
@@ -204,7 +204,7 @@ def finished_page(source, moments, fee):
 
 
 def live_update(source, count, quotes, fee, seats, speed=0):
-    """The next screen of a page that is still loading. It hides the one before.
+    """The next screen of a page that is still loading. The server hides the one before.
 
     Returns the HTML and who sits where, so the circle keeps its order.
     """
@@ -218,8 +218,7 @@ def live_update(source, count, quotes, fee, seats, speed=0):
     menu = (f'<div class="menu live"><a class="head" href="{pause}"><span class="burger"></span>'
             f'{SOURCES[source][0]}</a><div class="drop">{source_links(source, fee)}</div></div>')
     view, seats = draw_view(source, [quotes], fee, count, menu, choices, seats)
-    hide = f"<style>#view{count - 1}{{display:none}}</style>" if count else ""
-    return f'<div class="view flow" id="view{count}">{view}</div>{hide}', seats
+    return f'<div class="view flow" id="view{count}">{view}</div>', seats
 
 
 def error_page(error):

@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from statistics import median
 
 from arbitrage.engine import Market
-from arbitrage.paper import BUDGET, LEAST, PaperTrader
+from arbitrage.paper import PaperTrader
 
 COLUMNS = ["opened_utc", "seconds", "best_percent", "path", "fee", "seen_to_close"]
 LOOPS = 10       # how many of the best loops to compare in dollars
@@ -22,8 +22,9 @@ LOOK_EVERY = 5   # seconds, the same as python main.py log --every 5
 
 
 class Watcher:
-    def __init__(self, fee, on_gap, rules=None, budget=BUDGET, least=LEAST,
-                 keep_prices=False):
+    """trading: settings for the PaperTrader, such as budget and max_loss."""
+
+    def __init__(self, fee, on_gap, rules=None, keep_prices=False, **trading):
         if not 0 <= fee < 1:
             raise ValueError("fee must be at least 0 and less than 1")
         self.fee = fee
@@ -37,7 +38,7 @@ class Watcher:
         self.open_seconds = 0
         self.watched_seconds = 0
         self.since = None
-        self.trader = PaperTrader(fee, rules, budget, least)
+        self.trader = PaperTrader(fee, rules, **trading)
         self.market = {}             # (base, quote) -> newest quote
         # How often a loop pays if you only look now and then, to compare with the log.
         self.next_look = 0
@@ -172,7 +173,7 @@ class Watcher:
                 file.write(f"{2 * place} {sell!r}\n{2 * place + 1} {buy!r}\n")
 
 
-def watch(stream, fee, seconds, path=None, rules=None, budget=BUDGET, least=LEAST, prices_path=None):
+def watch(stream, fee, seconds, path=None, rules=None, prices_path=None, **trading):
     """Run for some seconds. Prints each gap and adds it to a CSV file."""
     lengths = []
     file = writer = None
@@ -194,7 +195,7 @@ def watch(stream, fee, seconds, path=None, rules=None, budget=BUDGET, least=LEAS
         print(f"{row['opened_utc'][11:23]}  open {row['seconds'] * 1000:8.0f} ms  "
               f"up to {row['best_percent']:+.4f}%  {row['path']}")
 
-    watcher = Watcher(fee, on_gap, rules, budget, least, keep_prices=prices_path is not None)
+    watcher = Watcher(fee, on_gap, rules, keep_prices=prices_path is not None, **trading)
     stream.on_connect = watcher.reset
     stream.listener = watcher.on_price
     stream.start()

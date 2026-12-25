@@ -32,7 +32,7 @@ def make_recording_quotes():
 
 
 def view(quotes, fee):
-    return draw_view("binance", [quotes], fee, 0, "", "")[0]
+    return draw_view("all", [quotes], fee, 0, "", "")[0]
 
 
 @unittest.skipIf(not os.path.exists(RECORDING), "nothing has been recorded yet")
@@ -81,7 +81,7 @@ class PageTests(unittest.TestCase):
         # Tick 14 is between two gaps: nothing pays, even without a fee.
         quotes = make_forex(14)
         self.assertEqual(find_arbitrage(build_edges(quotes)), [])
-        screen = finished_page("binance", [quotes], 0)
+        screen = finished_page("all", [quotes], 0)
         self.assertIn('<dt>Best Loop</dt><dd><span class="down">', screen)
         self.assertIn("--tone:var(--down)", screen)
 
@@ -123,10 +123,21 @@ class PageTests(unittest.TestCase):
                     self.assertEqual(ours[key], original[key])
         self.assertEqual(len(moments[0][0]["line"]), STEPS + MOMENTS)
 
+    def test_a_pair_without_history_is_kept(self):
+        quotes = make_forex(0)
+        rupee = {"base": "BTC", "quote": "INR", "bid": 4_800_000, "ask": 4_810_000, "bid_size": 0.1, "ask_size": 0.2,
+                 "least_fee": 0.0059}
+        first = unpack(pack([quotes + [rupee]] * (STEPS + MOMENTS)))[0]
+        self.assertEqual({key: first[-1][key] for key in rupee}, rupee)
+        self.assertNotIn("history", first[-1])
+        self.assertIn("history", first[0])
+        self.assertIn(">INR</text>", view(quotes + [rupee], 0))
+
     def test_the_recorded_page_says_when_and_how_trading_went(self):
         screen = finished_page("recorded", get_moments("recorded"), 0.0001)
         self.assertIn("RECORDED 25 DEC 2026, 07:30 UTC", screen)
         self.assertIn("\u22120.25 USDT", screen)
+        self.assertIn("<td>10 ms, measured from the recording computer<td>", screen)
         self.assertIn("6 gaps of at least 1 cent each", screen)
         forex = finished_page("forex", [make_recording_quotes()], 0)
         self.assertIn("LIVE FOREX RATES, LAST PRICE 25 DEC 2026, 07:30 UTC", forex)
@@ -153,14 +164,13 @@ class PageTests(unittest.TestCase):
         self.assertEqual(turns(["same", "same"]), "same")
         self.assertEqual(turns(["a", "b"]).count("--i:"), 2)
 
-    def test_live_update_hides_the_one_before_and_keeps_the_seats(self):
+    def test_live_update_keeps_the_seats(self):
         quotes = load_file("snapshot")
-        first, seats = live_update("binance", 0, quotes, 0, None)
+        first, seats = live_update("all", 0, quotes, 0, None)
         self.assertNotIn("<style>", first)
         for quote in quotes:
             quote["last"] = quote["bid"] * 0.99
-        second, again = live_update("binance", 1, quotes, 0.001, seats)
-        self.assertIn("#view0{display:none}", second)
+        second, again = live_update("all", 1, quotes, 0.001, seats)
         self.assertIn(' rise"', second)
         self.assertEqual(seats, again)
 

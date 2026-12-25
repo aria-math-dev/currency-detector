@@ -1,5 +1,7 @@
 import json
 import math
+import os
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -8,6 +10,7 @@ from arbitrage.engine import find_arbitrage
 from arbitrage.paper import (NO_RULES, PaperTrader, Trip, fetch_rules, most_in, parse_rules,
                              round_down, start_at_home)
 from arbitrage.rates import load_file
+from arbitrage.risk import Guard
 
 
 def market(btc_bid=101.0):
@@ -145,7 +148,7 @@ class PaperTests(unittest.TestCase):
         trader.look(1, loops, market())
         trader.look(2, loops, market())   # still the same gap
         self.assertEqual(len(trader.opened), 1)
-        self.assertAlmostEqual(trader.opened[0], 5)
+        self.assertAlmostEqual(trader.opened[0][2], 5)
         trader.look(3, [], market())
         trader.look(4, loops, market())
         self.assertEqual(len(trader.opened), 2)
@@ -162,6 +165,48 @@ class PaperTests(unittest.TestCase):
         trader = PaperTrader(0)
         trader.look(0, [(-math.log(1.05), PATH), (-math.log(1.01), ["USDT", "LTC", "BTC", "USDT"])], prices)
         self.assertEqual(trader.done[0][0].path[1], "LTC")
+
+    def losing_trader(self, gaps, **limits):
+        """Every gap closes before the second order arrives, so every trip loses 1 dollar or so."""
+        trader = PaperTrader(0, here=0.03, **limits)
+        for second in range(0, gaps * 20, 20):
+            trader.look(second, [(-math.log(1.01), PATH)], market())
+            trader.settle(second + 0.015, market())
+            trader.settle(second + 15, market(btc_bid=90.0))
+            trader.look(second + 16, [], market())
+        return trader
+
+    def test_loss_limit(self):
+        free = self.losing_trader(6)
+        self.assertEqual([len(free.done[delay]) for delay in (0.05, 0.03)], [6, 6])
+        lost = -free.guards[0.05].total / 6
+        careful = self.losing_trader(6, max_loss=2.5 * lost)
+        self.assertEqual(len(careful.done[0.05]), 3)
+        self.assertIn("the limit is", careful.guards[0.05].halted)
+        self.assertEqual(careful.guards[0.05].refused, 3)
+        self.assertEqual(len(careful.done[0]), 6)   # the account without delay earns, so it goes on
+        self.assertIn("3 later gaps were left alone", " ".join(careful.summary()))
+
+    def test_losses_in_a_row(self):
+        self.assertEqual(len(self.losing_trader(6, max_in_a_row=2).done[0.05]), 2)
+
+    def test_trips_at_the_same_time_and_the_stop_file(self):
+        guard = Guard(max_open=1, stop_file=None)
+        self.assertTrue(guard.allows(0))
+        self.assertFalse(guard.allows(1))
+        self.assertTrue(guard.allows(0))
+        with tempfile.TemporaryDirectory() as folder:
+            guard = Guard(stop_file=os.path.join(folder, "STOP"))
+            self.assertTrue(guard.allows(0))
+            open(guard.stop_file, "w").close()
+            self.assertFalse(guard.allows(0))
+            os.remove(guard.stop_file)
+            self.assertFalse(guard.allows(0))   # it stays stopped
+
+    def test_the_measured_delay_gets_its_own_account(self):
+        rows = self.losing_trader(1).results()
+        self.assertEqual([(row["delay"], row["here"]) for row in rows],
+                         [(0, False), (0.01, False), (0.05, False), (0.2, False), (0.03, True)])
 
     def test_lost_connection(self):
         trader = PaperTrader(0)

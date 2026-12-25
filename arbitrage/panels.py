@@ -10,6 +10,7 @@ from arbitrage.paper import dollars
 from arbitrage.study import length_of, lifetime_text
 
 MINUS = "\u2212"
+HERE = ", measured from the recording computer"
 
 ICONS = [("graph", "Graph", "M3 17v-4M7 17v-7M11 17V7M15 17V4M2 8L9 3M17 17H1"),
          ("charts", "Charts", "M2 14L7 9L10 12L17 4M12 4h5v5M1 18h18"),
@@ -274,7 +275,7 @@ def draw_paper(paper):
     rows = ""
     for row in paper["rows"]:
         money = f"{row['dollars']:+,.2f}".replace("-", MINUS)
-        rows += (f'<tr><td>{row["delay"] * 1000:g} ms<td>{row["finished"]}<td>{row["broken"]}<td>{row["missed"]}'
+        rows += (f'<tr><td>{row["delay"] * 1000:.0f} ms{HERE if row["here"] else ""}<td>{row["finished"]}<td>{row["broken"]}<td>{row["missed"]}'
                  f'<td>{row["refused"]}<td class="{colour(row["dollars"])}">'
                  f'{money} USDT')
     return (f'<section class="loops" tabindex="0" aria-label="Paper trades"><h2>Could you have taken the money? '

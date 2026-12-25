@@ -14,8 +14,9 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from arbitrage.formats import MOMENTS, STEPS
-from arbitrage.paper import DELAYS, fetch_rules
-from arbitrage.rates import RatesUnavailable, add_day_prices, add_history, fetch_binance, fetch_forex, fetch_india
+from arbitrage.paper import fetch_rules
+from arbitrage.rates import (RatesUnavailable, add_day_prices, add_history, fetch_binance, fetch_forex, fetch_india,
+                             fetch_rupee, measure_delay)
 from arbitrage.stream import PriceStream
 from arbitrage.watch import Watcher
 
@@ -34,10 +35,11 @@ def pack(ticks):
     last = [tables[-1][pair] for pair in pairs]
     if all("time" in quote for quote in last):
         market["newest"] = max(quote["time"] for quote in last)   # hours old while the market is closed
-    if all("open" in quote for quote in last):
-        market["day"] = [[quote["open"], quote["high"], quote["low"]] for quote in last]
-    if all("history" in quote for quote in last):
-        market["volume"] = [[quote["history"]["close"], quote["history"]["volume"]] for quote in last]
+    # What a pair does not have is saved as null.
+    market["day"] = [[quote["open"], quote["high"], quote["low"]] if "open" in quote else None for quote in last]
+    market["volume"] = [[quote["history"]["close"], quote["history"]["volume"]] if "history" in quote else None
+                        for quote in last]
+    market["least_fee"] = [quote.get("least_fee", 0) for quote in last]
     return market
 
 
@@ -51,14 +53,15 @@ def unpack(market):
         quotes = []
         for place, (base, other) in enumerate(market["pairs"]):
             numbers = ticks[now][place]
-            quote = {"base": base, "quote": other, "bid": numbers[0], "ask": numbers[1], "line": line[place]}
+            quote = {"base": base, "quote": other, "bid": numbers[0], "ask": numbers[1], "line": line[place],
+                     "least_fee": market["least_fee"][place]}
             if len(numbers) == 4:
                 quote.update(bid_size=numbers[2], ask_size=numbers[3])
             if now > first:
                 quote["last"] = line[place][now - 1]
-            if "day" in market:
+            if market["day"][place]:
                 quote.update(zip(("open", "high", "low"), market["day"][place]))
-            if "volume" in market:
+            if market["volume"][place]:
                 close, volume = market["volume"][place]
                 quote["history"] = {"close": close, "volume": volume}
             quotes.append(quote)
@@ -73,25 +76,20 @@ def load_recording():
 
 def paper_results(watcher):
     trader = watcher.trader
-    rows = []
-    for delay in DELAYS:
-        trips = trader.done[delay]
-        rows.append({"delay": delay, "dollars": round(sum(trip.profit() for trip in trips), 4),
-                     **{name: sum(trip.outcome == name for trip in trips)
-                        for name in ("finished", "broken", "missed", "refused")}})
+    rows = [{**row, "dollars": round(row["dollars"], 4)} for row in trader.results()]
     return {"fee": watcher.fee, "seconds": round(watcher.watched_seconds), "prices": watcher.prices,
-            "gaps": len(trader.opened), "promised": round(sum(trader.opened), 4),
+            "gaps": len(trader.opened), "promised": round(sum(promise for _, _, promise in trader.opened), 4),
             "least": trader.least, "budget": trader.budget, "rows": rows}
 
 
 def record(seconds):
     """Follow Binance for some seconds, and the other markets too for the last part of them."""
-    watcher = Watcher(FEE, lambda row: None, fetch_rules(fetch_binance()))
+    watcher = Watcher(FEE, lambda row: None, fetch_rules(fetch_binance()), here=measure_delay())
     stream = PriceStream()
     stream.on_connect, stream.listener = watcher.reset, watcher.on_price
     stream.start()
     sources = {}
-    for name, fetch in (("forex", fetch_forex), ("india", fetch_india)):
+    for name, fetch in (("rupee", fetch_rupee), ("forex", fetch_forex), ("india", fetch_india)):
         try:
             fetch()
             sources[name] = fetch
@@ -99,7 +97,7 @@ def record(seconds):
             print(f"Leaving out {name}. {error}", flush=True)
     count = STEPS + MOMENTS
     time.sleep(max(5, seconds - count * EVERY))
-    ticks = {name: [] for name in ("binance", *sources)}
+    ticks = {name: [] for name in ("all", *sources)}
     began = time.monotonic()
     with ThreadPoolExecutor() as pool:
         for i in range(count):
@@ -107,7 +105,7 @@ def record(seconds):
             quotes = stream.quotes()
             if quotes is None:
                 raise RatesUnavailable("lost the Binance stream while recording")
-            ticks["binance"].append(quotes)
+            ticks["all"].append(quotes)
             for name, answer in [(name, pool.submit(fetch)) for name, fetch in sources.items()]:
                 ticks[name].append(answer.result())
     stream.listener = None
@@ -115,7 +113,9 @@ def record(seconds):
     time.sleep(0.2)   # let a price that is being handled finish
     watcher.before_price(time.monotonic())
     watcher.end(time.monotonic(), seen=False)
-    add_history(add_day_prices(ticks["binance"][-1]))
+    add_history(add_day_prices(ticks["all"][-1]))
+    # Binance has no rupee, so the main market also gets CoinDCX's rupee pairs of the same moment.
+    ticks["all"] = [quotes + rupee for quotes, rupee in zip(ticks["all"], ticks.pop("rupee", [[]] * count))]
     result = {"recorded": datetime.now(timezone.utc).isoformat(timespec="seconds"), "every": EVERY,
               "markets": {name: pack(rows) for name, rows in ticks.items()}, "paper": paper_results(watcher)}
     with open(RECORDING, "w", encoding="utf-8") as file:

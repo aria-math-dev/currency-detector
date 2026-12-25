@@ -24,8 +24,8 @@ jobs:
         run: |
           Start-Process cmd -ArgumentList '/c', 'start.bat'
           Start-Sleep 30
-          $page = Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:8000/?source=binance&pause=1"
-          if ($page.Content -notmatch 'LIVE BINANCE RATES') { exit 1 }
+          $page = Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:8000/?source=all&pause=1"
+          if ($page.Content -notmatch 'LIVE BINANCE AND RUPEE RATES') { exit 1 }
 
   # Uses real Binance prices, so it can fail when Binance is unreachable.
   live-prices:
@@ -38,7 +38,7 @@ jobs:
           set -o pipefail
           python3 main.py scan --source binance --fee 0 --depth | tee scan.txt
           echo "::notice title=Live scan::$(tr '\n' ';' < scan.txt)"
-          for source in forex india; do
+          for source in all forex india; do
             python3 main.py scan --source $source --fee 0 2>&1 | tee $source.txt || true
             echo "::notice title=Live $source::$(tr '\n' ';' < $source.txt)"
           done
@@ -46,14 +46,15 @@ jobs:
         run: |
           python3 main.py serve &
           sleep 2
-          curl --fail --silent --show-error -o screen.html "http://127.0.0.1:8000/?source=binance&pause=1"
-          grep -q "LIVE BINANCE RATES" screen.html
+          curl --fail --silent --show-error -o screen.html "http://127.0.0.1:8000/?source=all&pause=1"
+          grep -q "LIVE BINANCE AND RUPEE RATES" screen.html
+          grep -q ">INR</text>" screen.html
           for source in forex india; do
             curl --silent --show-error -o $source.html "http://127.0.0.1:8000/?source=$source&pause=1"
             grep -o "LIVE [A-Z]* RATES[^<]*\|Could not get[^<]*" $source.html | head -1
           done
           # The moving page never ends, so stop it after 20 seconds and look for a third update.
-          curl --silent --max-time 20 -o stream.html "http://127.0.0.1:8000/?source=binance" || true
+          curl --silent --max-time 20 -o stream.html "http://127.0.0.1:8000/?source=all" || true
           grep -q 'id="view2"' stream.html
           grep -q 'prices/s' stream.html   # the prices came from the stream, not from asking
       # Both at the same time, so their answers are about the same prices.
@@ -71,6 +72,12 @@ jobs:
           echo "::notice title=Every price::$(grep -v ' open ' watch.txt | tail -n +2 | tr '\n' ';')"
           echo "::notice title=Every 5 seconds::$(tr '\n' ';' < study.txt)"
           echo "::notice title=Speed on real prices::$(tr -s ' ' < speed.txt | tr '\n' ';')"
+      - name: Take a one minute sample, as the hourly job does
+        run: |
+          python3 main.py delay
+          python3 main.py sample --minutes 1
+          python3 main.py evidence | tee evidence.txt
+          echo "::notice title=Sample::$(tr '\n' ';' < evidence.txt)"
       - uses: actions/upload-artifact@v4
         with:
           name: live-log

@@ -10,10 +10,12 @@ and refuses orders below a minimum.
 
 import json
 import math
+import time
 import urllib.request
 from urllib.parse import quote as url_text
 
 from arbitrage.rates import RatesUnavailable
+from arbitrage.risk import Guard
 
 RULES_URL = "https://data-api.binance.vision/api/v3/exchangeInfo?symbols="
 NO_RULES = {"step": 0, "min_size": 0, "min_value": 0}
@@ -133,6 +135,7 @@ class Trip:
         self.deadline = now + delay * len(path) + PATIENCE
         self.worth = dollars(path[0], market)
         self.outcome = None      # "refused", "missed", "finished" or "broken"
+        self.gap = None          # which gap this trip is for
 
     def run(self, now, market, rules, fee):
         """Do everything that is due. The prices in market did not change since the last call."""
@@ -217,17 +220,24 @@ class Trip:
 
 
 class PaperTrader:
-    """Sends one trip per delay around each gap that promises enough."""
+    """Sends one trip per delay around each gap that promises enough.
 
-    def __init__(self, fee, rules=None, budget=BUDGET, least=LEAST):
+    limits are the settings of the Guard of each account, see risk.py. here is
+    the measured delay of this computer, which gets an account of its own.
+    """
+
+    def __init__(self, fee, rules=None, budget=BUDGET, least=LEAST, here=None, **limits):
         self.fee = fee
         self.rules = rules or {}
         self.budget = budget
         self.least = least
+        self.here = here
+        self.delays = DELAYS + [here] if here is not None else DELAYS
         self.open = False       # is there a gap worth trading right now?
-        self.opened = []        # dollars each such gap promised when it opened
+        self.opened = []        # (when, path, dollars promised) of each such gap
         self.trips = []
-        self.done = {delay: [] for delay in DELAYS}
+        self.done = {delay: [] for delay in self.delays}
+        self.guards = {delay: Guard(**limits) for delay in self.delays}
 
     def look(self, now, loops, market, tradable=True):
         """loops: (weight, path) of loops that pay. Trade the one that promises the most dollars."""
@@ -242,8 +252,12 @@ class PaperTrader:
             self.open = False
             return
         if not self.open and tradable:
-            self.opened.append(promise)
-            self.trips += [Trip(delay, path, start, now, market) for delay in DELAYS]
+            self.opened.append((time.time(), path, promise))
+            for delay in self.delays:
+                if self.guards[delay].allows(sum(trip.delay == delay for trip in self.trips)):
+                    trip = Trip(delay, path, start, now, market)
+                    trip.gap = len(self.opened) - 1
+                    self.trips.append(trip)
             self.settle(now, market)
         self.open = True
 
@@ -255,6 +269,7 @@ class PaperTrader:
             trip.run(now, market, self.rules, self.fee)
             if trip.outcome:
                 self.done[trip.delay].append(trip)
+                self.guards[trip.delay].ended(trip.profit())
         self.trips = [trip for trip in self.trips if trip.outcome is None]
 
     def forget(self):
@@ -262,20 +277,32 @@ class PaperTrader:
         self.trips = []
         self.open = False
 
-    def summary(self):
-        text = [f"Gaps worth at least ${self.least:g} (with at most ${self.budget:g}): {len(self.opened)}"]
-        if self.opened:
-            text[0] += f", promising ${sum(self.opened):.2f} in total and ${max(self.opened):.2f} at best"
+    def results(self):
+        """One row per delay: how many trips ended how, and the dollars."""
+        rows = []
         for delay, trips in self.done.items():
-            if not trips:
-                continue
-            count = {name: sum(trip.outcome == name for trip in trips)
-                     for name in ("refused", "missed", "finished", "broken")}
-            text.append(f"Trading them, {delay * 1000:g} ms per order: {count['finished']} finished, "
-                        f"{count['broken']} broken off halfway, {count['missed']} missed, "
-                        f"{count['refused']} refused as too small, "
-                        f"result {sum(trip.profit() for trip in trips):+.4f} dollars")
-            worst = min(trips, key=lambda trip: trip.profit())
-            if worst.profit() < 0:
-                text.append(f"    worst one: {worst.profit():+.4f} dollars, {'>'.join(worst.path)}")
+            row = {"delay": delay, "here": delay == self.here, "dollars": sum(trip.profit() for trip in trips)}
+            for name in ("finished", "broken", "missed", "refused"):
+                row[name] = sum(trip.outcome == name for trip in trips)
+            rows.append(row)
+        return rows
+
+    def summary(self):
+        promised = [promise for _, _, promise in self.opened]
+        text = [f"Gaps worth at least ${self.least:g} (with at most ${self.budget:g}): {len(promised)}"]
+        if promised:
+            text[0] += f", promising ${sum(promised):.2f} in total and ${max(promised):.2f} at best"
+        for row in self.results():
+            delay, trips = row["delay"], self.done[row["delay"]]
+            if trips:
+                text.append(f"Trading them, {delay * 1000:.0f} ms per order{' (from here)' if row['here'] else ''}: "
+                            f"{row['finished']} finished, {row['broken']} broken off halfway, "
+                            f"{row['missed']} missed, {row['refused']} refused as too small, "
+                            f"result {row['dollars']:+.4f} dollars")
+                worst = min(trips, key=lambda trip: trip.profit())
+                if worst.profit() < 0:
+                    text.append(f"    worst one: {worst.profit():+.4f} dollars, {'>'.join(worst.path)}")
+            guard = self.guards[delay]
+            if guard.halted:
+                text.append(f"    stopped: {guard.halted}. {guard.refused} later gaps were left alone")
         return text
