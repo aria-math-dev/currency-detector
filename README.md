@@ -1,6 +1,6 @@
 # Currency Arbitrage Detector
 
-**[Open the demo](https://aria-math-dev.github.io/currency-arbitrage-detector/)** (real prices, recorded)
+**[Open the demo](https://aria-math-dev.github.io/currency-detector/)** (real prices, recorded)
 
 ![The trading screen: a loop opens, closes, and another one opens](docs/demo.gif)
 
@@ -110,7 +110,7 @@ How a pretend trade works:
 
 **The other two markets**, recorded at 08:35 UTC. Forex: no loop paid even without a fee, because the banks' spreads are wider than any gap. Rupee: a loop always paid before fees, but none survived a fee above 0.18% per trade, and CoinDCX charges 0.59% on rupee pairs.
 
-A few minutes are a check, not a study. A job on GitHub takes a ten-minute sample up to twice an hour until 1 January 2027 and keeps the result on the **[evidence branch](https://github.com/aria-math-dev/currency-arbitrage-detector/tree/evidence)**. It also tests whether better trading rules would help, choosing them on one half of the gaps and judging them on the other, and follows a trader who stays out when nothing earned in the samples before.
+A few minutes are a check, not a study. A job on GitHub takes a ten-minute sample up to twice an hour until 1 January 2027 and keeps the result on the **[evidence branch](https://github.com/aria-math-dev/currency-detector/tree/evidence)**. It also tests whether better trading rules would help, choosing them on one half of the gaps and judging them on the other, and follows a trader who stays out when nothing earned in the samples before.
 
 ## Low latency engine
 
