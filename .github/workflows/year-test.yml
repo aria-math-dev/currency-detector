@@ -4,7 +4,11 @@ name: Year test on a side branch
 on:
   push:
     branches: [year-test]
-    paths: [.github/workflows/year-test.yml]
+    paths: [.github/workflows/year-test.yml, cpp/history.h]
+
+concurrency:
+  group: year-test
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -28,10 +32,10 @@ jobs:
       - name: Keep the result
         run: |
           sed 's/%/%25/g' log.txt | grep -E "^(fee|waiting,|  waiting)" | awk '{printf "%s%%0A", $0} END {print ""}' | sed 's/^/::notice title=Result::/'
-          mkdir -p results
-          cp ${{ matrix.file }} results/loops${{ matrix.longest }}_days${{ matrix.days }}.json
-          grep -E "^(fee|waiting,|  waiting)" log.txt > results/loops${{ matrix.longest }}_days${{ matrix.days }}.txt
-          if [ "${{ matrix.days }}" = 365 ] && [ "${{ matrix.longest }}" = 3 ]; then cp docs/index.html results/index.html; fi
+          mkdir -p results/v2
+          cp ${{ matrix.file }} results/v2/loops${{ matrix.longest }}_days${{ matrix.days }}.json
+          grep -E "^(fee|waiting,|  waiting)" log.txt > results/v2/loops${{ matrix.longest }}_days${{ matrix.days }}.txt
+          if [ "${{ matrix.days }}" = 365 ] && [ "${{ matrix.longest }}" = 3 ]; then cp docs/index.html results/v2/index.html; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add results

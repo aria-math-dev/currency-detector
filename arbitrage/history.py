@@ -36,7 +36,7 @@ TRADES_URL = "https://data.binance.vision/data/spot/daily/aggTrades/{0}/{0}-aggT
 HISTORY_FILE = os.path.join(DATA_FOLDER, "history.json")
 FEES = [0, 0.0001, 0.0002, 0.0005, 0.00075, 0.001]
 # what the C++ code counts for each fee
-COUNTS = ("open", "tried", "won", "sum", "late", "late_sum")
+COUNTS = ("open", "tried", "won", "sum", "late", "late_sum", "slow", "slow_sum")
 # (name, fee of the order that waits, fee of the two in a hurry). Binance's price list, December 2026
 WAITING = [("Free trading", 0, 0), ("Free to wait", 0, 0.0002),
            ("Largest Binance accounts", 0.0000825, 0.0001725), ("Ordinary account paying in BNB", 0.00075, 0.00075),
@@ -249,16 +249,19 @@ def load_history():
 
 def add_up(result):
     """One row per fee: how often a loop paid, and what trying it one second later made on average. late is the
-    percent of tries that had to wait for a pair to trade, and on_time the average of the others."""
+    percent of tries that had to wait for a pair to trade, and on_time the average of the others. slow is the
+    percent that waited more than 10 seconds, and within_10 the average of the others."""
     checked = sum(day["checked"] for day in result["days"])
     rows = []
     for i, fee in enumerate(result["fees"]):
         total = {name: sum(day["levels"][i].get(name, 0) for day in result["days"]) for name in COUNTS}
-        tried, late = total["tried"], total["late"]
+        tried, late, slow = total["tried"], total["late"], total["slow"]
         rows.append({"fee": fee, "open": total["open"], "share": 100 * total["open"] / checked if checked else 0,
                      "tried": int(tried), "won": 100 * total["won"] / tried if tried else None,
                      "average": total["sum"] / tried if tried else None,
                      "good_days": sum(day["levels"][i]["sum"] > 0 for day in result["days"]),
                      "late": 100 * late / tried if tried else None,
-                     "on_time": (total["sum"] - total["late_sum"]) / (tried - late) if tried > late else None})
+                     "on_time": (total["sum"] - total["late_sum"]) / (tried - late) if tried > late else None,
+                     "slow": 100 * slow / tried if tried else None,
+                     "within_10": (total["sum"] - total["slow_sum"]) / (tried - slow) if tried > slow else None})
     return rows

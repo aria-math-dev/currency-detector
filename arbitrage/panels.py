@@ -377,7 +377,7 @@ def draw_history(result, rows):
     trades = sum(day["trades"] for day in days)
     late = rows[0]["late"]
     waited = (f" A try takes the prices from the next second on. In {late:.0f}% of the tries without a fee a pair was "
-              f"quiet then, so its next trade was waited for." if late else "")
+              f"quiet then, so its next trade was waited for, in {rows[0]['slow']:.0f}% for more than 10 seconds." if late else "")
     return (f'<section class="loops" tabindex="0" aria-label="Past weeks"><h2>Would it have made money? Tested on {len(days)} days '
             f'of real trades, {days[0]["date"]} to {days[-1]["date"]}</h2><table><tr><th>Fee per trade<th>Seconds in which a loop paid'
             f"<th>Tried one second later<th>Tries that won<th>Average per try<th>Days with a profit{table}</table>"

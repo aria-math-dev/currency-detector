@@ -46,12 +46,13 @@ class HistoryTests(unittest.TestCase):
         seconds, fees = 300, [0, 0.001]
         day, rates = {}, {}
         for base, quote in ("AB", "BC", "AC", "CD", "AD", "BD"):
-            sell = [math.log(rng.gauss(1, 0.002)) if rng.random() < 0.6 else math.nan for _ in range(seconds)]
-            buy = [math.log(rng.gauss(1, 0.002)) if rng.random() < 0.6 else math.nan for _ in range(seconds)]
+            often = 0.1 if quote == "D" and base == "B" else 0.6      # one pair is quiet for long stretches
+            sell = [math.log(rng.gauss(1, 0.002)) if rng.random() < often else math.nan for _ in range(seconds)]
+            buy = [math.log(rng.gauss(1, 0.002)) if rng.random() < often else math.nan for _ in range(seconds)]
             day[(base, quote)] = (array("d", sell), array("d", buy), array("d", sell), array("d", buy), array("d", sell), array("d", buy), 1, 10)
             rates[(base, quote)], rates[(quote, base)] = sell, buy
         loops = [loop for loop in permutations("ABCD", 3) if loop[0] == min(loop)]
-        checked, highest, expected = 0, -9, [[0, 0, 0, 0.0, 0, 0.0] for _ in fees]
+        checked, highest, expected = 0, -9, [[0, 0, 0, 0.0, 0, 0.0, 0, 0.0] for _ in fees]
 
         def gain(loop, t):
             return sum(rates[(loop[i], loop[(i + 1) % 3])][t] for i in range(3))
@@ -62,7 +63,7 @@ class HistoryTests(unittest.TestCase):
             times = [next_time(side, t + 1) for side in sides]
             if None in times:
                 return None
-            return sum(side[s] for side, s in zip(sides, times)), max(times) > t + 1
+            return sum(side[s] for side, s in zip(sides, times)), max(times) > t + 1, max(times) > t + 11
 
         for t in range(seconds):
             known = [(gain(loop, t), loop) for loop in loops if not math.isnan(gain(loop, t))]
@@ -83,6 +84,8 @@ class HistoryTests(unittest.TestCase):
                         result[3] += value
                         result[4] += later[1]
                         result[5] += value if later[1] else 0
+                        result[6] += later[2]
+                        result[7] += value if later[2] else 0
         answer = look_through(day, fees)
         self.assertEqual((answer["checked"], answer["loops"], answer["trades"]), (checked, 8, 60))
         self.assertAlmostEqual(answer["highest_fee"], 1 - math.exp(-highest / 3))
@@ -92,6 +95,9 @@ class HistoryTests(unittest.TestCase):
             self.assertAlmostEqual(level["sum"], result[3])
             self.assertAlmostEqual(level["late_sum"], result[5])
             self.assertGreater(level["late"], 10)     # quiet pairs are waited for, not left out
+            self.assertEqual(level["slow"], result[6])
+            self.assertAlmostEqual(level["slow_sum"], result[7])
+        self.assertGreater(answer["levels"][0]["slow"], 0)      # the quiet pair really was waited for
 
     @unittest.skipIf(shutil.which("g++") is None, "g++ is not installed")
     def test_longer_loops_give_the_same_answer_as_trying_every_loop(self):

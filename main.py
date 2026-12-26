@@ -130,7 +130,9 @@ def main():
                   + (f"Tried a second later {row['tried']:,} times: {row['won']:.1f}% won, "
                      f"{row['average']:+.4f}% on average" if row["tried"] else "Never could be tried a second later")
                   + (f" ({row['late']:.1f}% had to wait for a pair to trade, the others made {row['on_time']:+.4f}%)"
-                     if row["late"] and row["on_time"] is not None else ""))
+                     if row["late"] and row["on_time"] is not None else "")
+                  + (f" [{row['slow']:.1f}% waited over 10 s, the others made {row['within_10']:+.4f}%]"
+                     if row["slow"] and row["within_10"] is not None else ""))
         for row in result.get("waiting", []):
             print(f"waiting, {row['account'][0]}:")
             for name, place in row["places"].items():

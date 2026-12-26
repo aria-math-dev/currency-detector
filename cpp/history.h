@@ -12,6 +12,8 @@ struct LevelResult {
     double sum = 0;         // all those tries together, in percent of the money put in
     long long late = 0;     // tries where some pair did not trade in that second, so its next trade was waited for
     double lateSum = 0;     // the part of sum that these brought
+    long long slow = 0;     // of the late ones, those that waited more than 10 seconds
+    double slowSum = 0;
 };
 
 struct TradeLoop {
@@ -132,13 +134,14 @@ inline long long lookThroughDay(int tradeCount, int seconds, const double* gain,
             // One second later, every trade takes the first real price there is, however long that takes. Leaving out
             // the tries where a pair was quiet would keep only the busy seconds.
             double later = loops[chosen].trades.size() * fee;
-            bool priced = t + 1 < seconds, late = false;
+            bool priced = t + 1 < seconds, late = false, slow = false;
             for (int i = 0; priced && i < (int)loops[chosen].trades.size(); i++) {
                 size_t row = (size_t)loops[chosen].trades[i] * seconds;
                 int when = next[row + t + 1];
                 priced = when < seconds;
                 if (priced) {
                     late = late || when > t + 1;
+                    slow = slow || when > t + 11;
                     later += gain[row + when];
                 }
             }
@@ -150,6 +153,10 @@ inline long long lookThroughDay(int tradeCount, int seconds, const double* gain,
                 if (late) {
                     results[level].late++;
                     results[level].lateSum += percent;
+                }
+                if (slow) {
+                    results[level].slow++;
+                    results[level].slowSum += percent;
                 }
             }
         }
