@@ -1,0 +1,51 @@
+fee 0%: a loop paid in 1,150,705 seconds (68.0576%). Tried a second later 1,150,371 times: 68.3% won, +0.0108% on average (77.7% had to wait for a pair to trade, the others made +0.0070%)
+fee 0.01%: a loop paid in 278,243 seconds (16.4565%). Tried a second later 278,029 times: 42.5% won, -0.0074% on average (82.2% had to wait for a pair to trade, the others made -0.0077%)
+fee 0.02%: a loop paid in 28,269 seconds (1.6720%). Tried a second later 28,235 times: 23.0% won, -0.0489% on average (81.1% had to wait for a pair to trade, the others made -0.0517%)
+fee 0.05%: a loop paid in 2,519 seconds (0.1490%). Tried a second later 2,512 times: 16.7% won, -0.1740% on average (73.3% had to wait for a pair to trade, the others made -0.1817%)
+fee 0.075%: a loop paid in 880 seconds (0.0520%). Tried a second later 877 times: 13.9% won, -0.2886% on average (66.6% had to wait for a pair to trade, the others made -0.2862%)
+fee 0.1%: a loop paid in 430 seconds (0.0254%). Tried a second later 429 times: 14.7% won, -0.3701% on average (62.9% had to wait for a pair to trade, the others made -0.3671%)
+waiting, Free trading:
+  waiting last: 1,378,258 filled, 34.7% of 1,377,785 loops won, -0.0148% on average, 0 good days, -35,702 dollars
+  waiting first: 2,452,037 filled, 52.2% of 2,451,263 loops won, -0.0019% on average, 18 good days, -4,793 dollars
+  waiting own 0.0002: 1,932,305 filled, 35.4% of 1,931,785 loops won, -0.0228% on average, 0 good days, -75,957 dollars
+  waiting own 0.0005: 877,643 filled, 38.9% of 877,375 loops won, -0.0264% on average, 1 good days, -39,974 dollars
+  waiting own 0.001: 312,893 filled, 39.2% of 312,766 loops won, -0.0369% on average, 1 good days, -20,132 dollars
+  waiting own 0.002: 81,975 filled, 41.4% of 81,943 loops won, -0.0511% on average, 10 good days, -6,424 dollars
+  waiting own 0.005: 9,582 filled, 44.8% of 9,581 loops won, -0.0773% on average, 24 good days, +221 dollars
+  waiting, best before: first in BTCUSDT, DOGEBTC, ETHBTC, ETHUSDT, EURUSDC, EURUSDT, FDUSDUSDC, FDUSDUSDT, LTCBTC, LTCEUR, LTCFDUSD, LTCTRY, SOLUSDT, TRXBTC, TRXUSDT, USDCBRL, USDCTRY, USDCUSDT, USDTBRL, USDTTRY: +0.0048% on average, then +0.0057% (525,618 loops, 15 of 15 days good, +6,594.76 dollars)
+waiting, Free to wait:
+  waiting last: 345,923 filled, 22.8% of 345,708 loops won, -0.0570% on average, 0 good days, -39,184 dollars
+  waiting first: 538,164 filled, 26.7% of 537,834 loops won, -0.0414% on average, 0 good days, -46,029 dollars
+  waiting own 0.0002: 693,497 filled, 20.7% of 693,276 loops won, -0.0684% on average, 0 good days, -91,535 dollars
+  waiting own 0.0005: 373,721 filled, 24.0% of 373,579 loops won, -0.0748% on average, 0 good days, -54,629 dollars
+  waiting own 0.001: 168,901 filled, 28.0% of 168,820 loops won, -0.0837% on average, 1 good days, -27,968 dollars
+  waiting own 0.002: 54,791 filled, 34.0% of 54,766 loops won, -0.0957% on average, 3 good days, -9,673 dollars
+  waiting own 0.005: 8,033 filled, 41.4% of 8,032 loops won, -0.1184% on average, 23 good days, -501 dollars
+  waiting, best before: own 0.005 in ADABRL, BNBBRL, BNBEUR, BNBTRY, BNBUSDC, BTCBRL, BTCEUR, BTCTRY, BTCUSDC, ETHBRL, ETHTRY, ETHUSDC, LINKFDUSD, LINKUSDC, LTCETH, LTCUSDC, SOLBRL, TRXBNB, TRXXRP, USDTBRL, XRPETH: -0.0168% on average, then +0.0417% (283 loops, 10 of 15 days good, +100.52 dollars)
+waiting, Largest Binance accounts:
+  waiting last: 315,125 filled, 22.5% of 314,924 loops won, -0.0604% on average, 0 good days, -38,071 dollars
+  waiting first: 486,300 filled, 26.1% of 485,994 loops won, -0.0446% on average, 0 good days, -45,074 dollars
+  waiting own 0.0002: 651,702 filled, 20.2% of 651,491 loops won, -0.0718% on average, 0 good days, -90,638 dollars
+  waiting own 0.0005: 355,277 filled, 23.5% of 355,136 loops won, -0.0781% on average, 0 good days, -54,509 dollars
+  waiting own 0.001: 162,630 filled, 27.6% of 162,551 loops won, -0.0868% on average, 1 good days, -27,991 dollars
+  waiting own 0.002: 53,312 filled, 33.6% of 53,289 loops won, -0.0989% on average, 4 good days, -9,732 dollars
+  waiting own 0.005: 7,939 filled, 41.1% of 7,938 loops won, -0.1206% on average, 23 good days, -534 dollars
+  waiting, best before: own 0.005 in ADABRL, BNBBRL, BNBEUR, BNBTRY, BNBUSDC, BTCBRL, BTCEUR, BTCTRY, BTCUSDC, ETHBRL, ETHTRY, ETHUSDC, LINKFDUSD, LTCETH, LTCUSDC, SOLBRL, TRXBNB, TRXETH, TRXXRP, USDTBRL, XRPETH: -0.0193% on average, then +0.0429% (289 loops, 11 of 15 days good, +114.92 dollars)
+waiting, Ordinary account paying in BNB:
+  waiting last: 10,072 filled, 19.3% of 10,061 loops won, -0.3054% on average, 2 good days, -6,658 dollars
+  waiting first: 13,004 filled, 21.4% of 12,990 loops won, -0.2658% on average, 3 good days, -7,678 dollars
+  waiting own 0.0002: 52,023 filled, 13.1% of 52,001 loops won, -0.2812% on average, 0 good days, -32,960 dollars
+  waiting own 0.0005: 40,181 filled, 15.4% of 40,166 loops won, -0.2839% on average, 1 good days, -25,543 dollars
+  waiting own 0.001: 27,082 filled, 19.0% of 27,074 loops won, -0.2887% on average, 1 good days, -17,210 dollars
+  waiting own 0.002: 14,220 filled, 24.0% of 14,218 loops won, -0.2961% on average, 6 good days, -8,331 dollars
+  waiting own 0.005: 4,049 filled, 33.0% of 4,049 loops won, -0.2943% on average, 22 good days, -1,598 dollars
+  waiting, best before: own 0.005 in BNBEUR, BNBTRY, BTCBRL, BTCEUR, LINKUSDC, SOLBRL: -0.0057% on average, then +0.0201% (30 loops, 9 of 15 days good, +37.99 dollars)
+waiting, Ordinary account:
+  waiting last: 5,076 filled, 18.6% of 5,071 loops won, -0.4177% on average, 4 good days, -4,502 dollars
+  waiting first: 6,541 filled, 22.1% of 6,535 loops won, -0.3568% on average, 7 good days, -4,978 dollars
+  waiting own 0.0002: 28,073 filled, 12.8% of 28,063 loops won, -0.3631% on average, 0 good days, -23,203 dollars
+  waiting own 0.0005: 22,614 filled, 15.0% of 22,605 loops won, -0.3678% on average, 1 good days, -18,583 dollars
+  waiting own 0.001: 16,426 filled, 18.4% of 16,423 loops won, -0.3698% on average, 2 good days, -13,108 dollars
+  waiting own 0.002: 9,533 filled, 23.2% of 9,532 loops won, -0.3770% on average, 10 good days, -7,176 dollars
+  waiting own 0.005: 3,243 filled, 32.1% of 3,243 loops won, -0.3471% on average, 23 good days, -1,594 dollars
+  waiting, best before: own 0.005 in ADAUSDC, BTCBRL, BTCEUR, BTCTRY, SOLBRL: -0.0560% on average, then -0.0534% (20 loops, 7 of 15 days good, +27.21 dollars)
