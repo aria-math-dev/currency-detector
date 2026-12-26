@@ -1,0 +1,38 @@
+name: Year test on a side branch
+
+# Temporary: runs the corrected tests before they go to main.
+on:
+  push:
+    branches: [year-test]
+    paths: [.github/workflows/year-test.yml]
+
+permissions:
+  contents: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { longest: 3, days: 30, file: data/history.json }
+          - { longest: 3, days: 365, file: data/history.json }
+          - { longest: 4, days: 365, file: data/history_4.json }
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 main.py build
+      - run: python3 -m unittest tests.test_history tests.test_waiting
+      - run: python3 main.py history --days ${{ matrix.days }} --longest ${{ matrix.longest }} | tee log.txt
+      - name: Keep the result
+        run: |
+          mkdir -p results
+          cp ${{ matrix.file }} results/loops${{ matrix.longest }}_days${{ matrix.days }}.json
+          grep -E "^(fee|waiting,|  waiting)" log.txt > results/loops${{ matrix.longest }}_days${{ matrix.days }}.txt
+          if [ "${{ matrix.days }}" = 365 ] && [ "${{ matrix.longest }}" = 3 ]; then cp docs/index.html results/index.html; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results
+          git commit -m "Result: loops of ${{ matrix.longest }}, ${{ matrix.days }} days"
+          for go in 1 2 3 4 5; do git pull --rebase && git push && break; sleep 10; done

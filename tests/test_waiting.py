@@ -8,7 +8,7 @@ from arbitrage import engine
 from arbitrage.history import WAITING, add_up_waiting, choose, dollar_values, total, wait_through
 from arbitrage.panels import draw_waiting
 
-PATIENCE, MEMORY, FINISH = 10, 5, 10
+PATIENCE, MEMORY = 10, 5
 
 
 def slowly(trades, gain, worst, waiting_fee, hurry_fee, place, margin=0, step=0.0001):
@@ -23,9 +23,8 @@ def slowly(trades, gain, worst, waiting_fee, hurry_fee, place, margin=0, step=0.
                 return gain[trade][t - back]
         return None
 
-    def price_from(trade, first, last):
-        return next(((s, gain[trade][s]) for s in range(first, min(last + 1, seconds)) if not math.isnan(gain[trade][s])),
-                    None)
+    def price_from(trade, first):
+        return next(((s, gain[trade][s]) for s in range(first, seconds) if not math.isnan(gain[trade][s])), None)
 
     placed, filled, results = 0, 0, []
     for a, b in trades:
@@ -43,10 +42,10 @@ def slowly(trades, gain, worst, waiting_fee, hurry_fee, place, margin=0, step=0.
             """The order filled in second s. Returns the first second without it."""
             nonlocal filled
             filled += 1
-            second = price_from((b, c), s + 1, s + FINISH)
-            third = second and price_from((c, a), second[0], second[0] + FINISH)
+            second = price_from((b, c), s + 1)
+            third = second and price_from((c, a), second[0])
             if not third:
-                return s + FINISH + 1
+                return seconds
             results.append(own + second[1] + third[1] + cost)
             return third[0] + 1
 
@@ -126,7 +125,7 @@ class WaitingTests(unittest.TestCase):
                 self.assertEqual(got[:4], [placed, filled, len(results), sum(value > 1e-12 for value in results)])
                 self.assertAlmostEqual(got[4], sum(100 * math.expm1(value) for value in results))
 
-    def one_loop(self, after, extra=(), step=0.0001, traded=200):
+    def one_loop(self, after, extra=(), step=0.0001, traded=200, second=None):
         """A > USDT > C > A. The order waits in A/USDT at 1.01 and somebody pays `after` for it in second 3."""
         def side(*prices):
             row = array("d", [math.nan]) * 40
@@ -135,9 +134,10 @@ class WaitingTests(unittest.TestCase):
             return row
         empty, steady = side(), side(*((t, 1.0) for t in range(40)))
         buying = side((1, 1 / 1.01), (3, 1 / after))
+        middle = side(*second) if second else steady
         much = array("d", [traded]) * 40
         day = {("A", "USDT"): (empty, buying, empty, buying, much, much, step, 1),
-               ("USDT", "C"): (steady, empty, steady, empty, much, much, step, 1),
+               ("USDT", "C"): (middle, empty, middle, empty, much, much, step, 1),
                ("C", "A"): (side(*((t, 1.0) for t in range(40)), *extra), empty, steady, empty, much, much, step, 1)}
         return {name: dict(zip(("placed", "filled", "finished", "won", "sum", "dollars"), total(pairs.values())))
                 for name, pairs in wait_through(day, [("free", 0, 0)])[0].items()}
@@ -152,6 +152,12 @@ class WaitingTests(unittest.TestCase):
         result = self.one_loop(1.02, [(4, 0.97)])["last"]         # the way home got worse after the order filled
         self.assertEqual((result["finished"], result["won"]), (1, 0))
         self.assertAlmostEqual(result["sum"], 100 * (1.01 * 0.97 - 1))
+
+    def test_a_quiet_pair_is_waited_for(self):
+        prices = [(t, 1.0) for t in range(4)] + [(30, 0.98)]       # nobody trades it between seconds 3 and 30
+        result = self.one_loop(1.02, second=prices)["last"]
+        self.assertEqual((result["filled"], result["finished"]), (1, 1))
+        self.assertAlmostEqual(result["sum"], 100 * (1.01 * 0.98 - 1))
 
     def test_own_price_keeps_its_margin(self):
         result = self.one_loop(1.02)["own 0.005"]                 # two people pay more than the 1.005 it asks for

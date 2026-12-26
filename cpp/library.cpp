@@ -102,7 +102,7 @@ EXPORT int market_tick(void* handle, int trade, double rate, double* weight, int
     return loop.length;
 }
 
-// One day of real trades, see history.h. Writes 4 numbers per fee level: open, tried, won and sum.
+// One day of real trades, see history.h. Writes 6 numbers per fee level: open, tried, won, sum, late and lateSum.
 EXPORT long long history_day(int nodeCount, int tradeCount, const int* source, const int* target, int seconds,
                              const double* gain, int longest, int levels, const double* fees, double* results, double* highest,
                              int* loopCount) {
@@ -111,12 +111,14 @@ EXPORT long long history_day(int nodeCount, int tradeCount, const int* source, c
     std::vector<LevelResult> found(levels);
     *highest = -INFINITY;
     *loopCount = (int)loops.size();
-    long long checked = lookThroughDay(seconds, gain, loops, longest, levels, fees, found.data(), highest);
+    long long checked = lookThroughDay(tradeCount, seconds, gain, loops, longest, levels, fees, found.data(), highest);
     for (int i = 0; i < levels; i++) {
-        results[i * 4] = (double)found[i].open;
-        results[i * 4 + 1] = (double)found[i].tried;
-        results[i * 4 + 2] = (double)found[i].won;
-        results[i * 4 + 3] = found[i].sum;
+        results[i * 6] = (double)found[i].open;
+        results[i * 6 + 1] = (double)found[i].tried;
+        results[i * 6 + 2] = (double)found[i].won;
+        results[i * 6 + 3] = found[i].sum;
+        results[i * 6 + 4] = (double)found[i].late;
+        results[i * 6 + 5] = found[i].lateSum;
     }
     return checked;
 }

@@ -1,8 +1,9 @@
 // Replays one day of real trades for a trader who names a price and waits, instead of taking one.
 //
 // One trade of the loop waits. If it fills, the other two are done in a hurry, at the prices the next
-// people in a hurry really got. Nothing here looks into the future: every decision uses the seconds
-// before, and taking an order back needs one more second, in which it can still fill.
+// people in a hurry really got, however long that takes. Nothing here looks into the future: every
+// decision uses the seconds before, and taking an order back needs one more second, in which it can
+// still fill.
 #pragma once
 
 #include <cmath>
@@ -13,7 +14,7 @@
 struct WaitingResult {
     long long placed = 0;    // orders sent
     long long filled = 0;    // of those, how many somebody traded with
-    long long judged = 0;    // of those, how many loops could be finished with known prices
+    long long judged = 0;    // of those, how many loops were finished: all but the ones the day ended on
     long long won = 0;
     double sum = 0;          // all finished loops together, in percent of the money put in
     double dollars = 0;      // the same in dollars, putting in what the other person traded, up to a limit
@@ -22,7 +23,6 @@ struct WaitingResult {
 struct WaitingRules {
     int patience = 10;       // seconds an order may wait
     int memory = 5;          // a price this many seconds old still counts as known
-    int finish = 10;         // seconds to find the price of each of the other two trades
     double budget = 1000;    // dollars
 };
 
@@ -88,8 +88,8 @@ struct WaitingMarket {
         result.filled++;
         int a = s + 1 < seconds ? next[(size_t)second * (seconds + 1) + s + 1] : seconds;
         int b = a < seconds ? next[(size_t)third * (seconds + 1) + a] : seconds;
-        if (a > s + rules.finish || b > a + rules.finish || b >= seconds) {
-            return s + rules.finish + 1;     // nobody traded, so there is no honest price
+        if (b >= seconds) {
+            return seconds;     // the day is over before anybody traded, so there is no price
         }
         double total = own + gain[(size_t)second * seconds + a] + gain[(size_t)third * seconds + b] + cost;
         result.judged++;

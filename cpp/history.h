@@ -7,9 +7,11 @@
 
 struct LevelResult {
     long long open = 0;     // seconds in which some loop paid at this fee
-    long long tried = 0;    // of those, how many could be tried again one second later
+    long long tried = 0;    // of those, how many were tried again one second later: all but the ones at the very end
     long long won = 0;      // and how many of these tries still made money
     double sum = 0;         // all those tries together, in percent of the money put in
+    long long late = 0;     // tries where some pair did not trade in that second, so its next trade was waited for
+    double lateSum = 0;     // the part of sum that these brought
 };
 
 struct TradeLoop {
@@ -58,10 +60,26 @@ inline std::vector<TradeLoop> listLoops(int nodeCount, const std::vector<int>& s
     return found;
 }
 
+// next[trade * seconds + t] is the first second from t on in which that trade has a price, or seconds if none.
+inline std::vector<int> nextPrices(int tradeCount, int seconds, const double* gain) {
+    std::vector<int> next((size_t)tradeCount * seconds);
+    for (int trade = 0; trade < tradeCount; trade++) {
+        size_t row = (size_t)trade * seconds;
+        for (int t = seconds - 1, found = seconds; t >= 0; t--) {
+            if (!std::isnan(gain[row + t])) {
+                found = t;
+            }
+            next[row + t] = found;
+        }
+    }
+    return next;
+}
+
 // gain[trade * seconds + t] is log(rate) of the last trade in second t, or NAN if there was none.
 // Returns the seconds in which at least one whole loop was traded. highest is the best loop's gain.
-inline long long lookThroughDay(int seconds, const double* gain, const std::vector<TradeLoop>& loops, int longest,
-                                int levels, const double* fees, LevelResult* results, double* highest) {
+inline long long lookThroughDay(int tradeCount, int seconds, const double* gain, const std::vector<TradeLoop>& loops,
+                                int longest, int levels, const double* fees, LevelResult* results, double* highest) {
+    std::vector<int> next = nextPrices(tradeCount, seconds, gain);
     // A longer loop pays more fees, so keep the best loop of each length and compare them at each fee.
     std::vector<double> best((size_t)(longest + 1) * seconds, -INFINITY);
     std::vector<int> which((size_t)(longest + 1) * seconds, -1);
@@ -111,11 +129,28 @@ inline long long lookThroughDay(int seconds, const double* gain, const std::vect
                 continue;
             }
             results[level].open++;
-            double later = t + 1 < seconds ? total(loops[chosen], t + 1) + loops[chosen].trades.size() * fee : NAN;
-            if (!std::isnan(later)) {
+            // One second later, every trade takes the first real price there is, however long that takes. Leaving out
+            // the tries where a pair was quiet would keep only the busy seconds.
+            double later = loops[chosen].trades.size() * fee;
+            bool priced = t + 1 < seconds, late = false;
+            for (int i = 0; priced && i < (int)loops[chosen].trades.size(); i++) {
+                size_t row = (size_t)loops[chosen].trades[i] * seconds;
+                int when = next[row + t + 1];
+                priced = when < seconds;
+                if (priced) {
+                    late = late || when > t + 1;
+                    later += gain[row + when];
+                }
+            }
+            if (priced) {
+                double percent = 100 * std::expm1(later);
                 results[level].tried++;
                 results[level].won += later > 1e-12;
-                results[level].sum += 100 * std::expm1(later);
+                results[level].sum += percent;
+                if (late) {
+                    results[level].late++;
+                    results[level].lateSum += percent;
+                }
             }
         }
     }

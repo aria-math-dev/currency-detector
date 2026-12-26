@@ -375,11 +375,14 @@ def draw_history(result, rows):
                   + (f'<td>{row["won"]:.1f}%<td class="{colour(row["average"])}">{percent(row["average"], 4)}'
                      f'<td>{row["good_days"]} of {len(days)}' if tried else "<td>none<td>none<td>none"))
     trades = sum(day["trades"] for day in days)
+    late = rows[0]["late"]
+    waited = (f" A try takes the prices from the next second on. In {late:.0f}% of the tries without a fee a pair was "
+              f"quiet then, so its next trade was waited for." if late else "")
     return (f'<section class="loops" tabindex="0" aria-label="Past weeks"><h2>Would it have made money? Tested on {len(days)} days '
             f'of real trades, {days[0]["date"]} to {days[-1]["date"]}</h2><table><tr><th>Fee per trade<th>Seconds in which a loop paid'
             f"<th>Tried one second later<th>Tries that won<th>Average per try<th>Days with a profit{table}</table>"
             f'<p class="note">{trades:,} trades on Binance, loops of 3 trades. Prices can move within a second, so this '
-            f"finds too many loops rather than too few. An ordinary Binance account pays 0.1%.</p></section>")
+            f"finds too many loops rather than too few.{waited} An ordinary Binance account pays 0.1%.</p></section>")
 
 
 def draw_waiting(result):

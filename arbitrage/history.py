@@ -35,6 +35,8 @@ from arbitrage.rates import DATA_FOLDER, RatesUnavailable, ask, fetch_binance
 TRADES_URL = "https://data.binance.vision/data/spot/daily/aggTrades/{0}/{0}-aggTrades-{1}.zip"
 HISTORY_FILE = os.path.join(DATA_FOLDER, "history.json")
 FEES = [0, 0.0001, 0.0002, 0.0005, 0.00075, 0.001]
+# what the C++ code counts for each fee
+COUNTS = ("open", "tried", "won", "sum", "late", "late_sum")
 # (name, fee of the order that waits, fee of the two in a hurry). Binance's price list, December 2026
 WAITING = [("Free trading", 0, 0), ("Free to wait", 0, 0.0002),
            ("Largest Binance accounts", 0.0000825, 0.0001725), ("Ordinary account paying in BNB", 0.00075, 0.00075),
@@ -132,13 +134,13 @@ def look_through(day, fees=FEES, longest=3):
     """What one day says. day: {(base, quote): what read_trades returns}, all lists equally long."""
     *market, gains, _, _, _ = line_up(day)
     levels = len(fees)
-    results = (ctypes.c_double * (4 * levels))()
+    results = (ctypes.c_double * (len(COUNTS) * levels))()
     highest, loops = ctypes.c_double(), ctypes.c_int()
     checked = engine.library.history_day(*market, gains, longest, levels, (ctypes.c_double * levels)(*fees),
                                          results, ctypes.byref(highest), ctypes.byref(loops))
     return {"checked": checked, "loops": loops.value, "trades": sum(pair[-1] for pair in day.values()),
             "highest_fee": -math.expm1(-highest.value) if checked else 0,
-            "levels": [dict(zip(("open", "tried", "won", "sum"), results[4 * i:4 * i + 4])) for i in range(levels)]}
+            "levels": [dict(zip(COUNTS, results[len(COUNTS) * i:len(COUNTS) * (i + 1)])) for i in range(levels)]}
 
 
 def wait_through(day, accounts=WAITING, places=PLACES):
@@ -246,14 +248,17 @@ def load_history():
 
 
 def add_up(result):
-    """One row per fee: how often a loop paid, and what trying it one second later made on average."""
+    """One row per fee: how often a loop paid, and what trying it one second later made on average. late is the
+    percent of tries that had to wait for a pair to trade, and on_time the average of the others."""
     checked = sum(day["checked"] for day in result["days"])
     rows = []
     for i, fee in enumerate(result["fees"]):
-        total = {name: sum(day["levels"][i][name] for day in result["days"]) for name in ("open", "tried", "won", "sum")}
-        tried = total["tried"]
+        total = {name: sum(day["levels"][i].get(name, 0) for day in result["days"]) for name in COUNTS}
+        tried, late = total["tried"], total["late"]
         rows.append({"fee": fee, "open": total["open"], "share": 100 * total["open"] / checked if checked else 0,
                      "tried": int(tried), "won": 100 * total["won"] / tried if tried else None,
                      "average": total["sum"] / tried if tried else None,
-                     "good_days": sum(day["levels"][i]["sum"] > 0 for day in result["days"])})
+                     "good_days": sum(day["levels"][i]["sum"] > 0 for day in result["days"]),
+                     "late": 100 * late / tried if tried else None,
+                     "on_time": (total["sum"] - total["late_sum"]) / (tried - late) if tried > late else None})
     return rows

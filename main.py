@@ -128,7 +128,9 @@ def main():
         for row in add_up(result):
             print(f"fee {row['fee'] * 100:g}%: a loop paid in {row['open']:,.0f} seconds ({row['share']:.4f}%). "
                   + (f"Tried a second later {row['tried']:,} times: {row['won']:.1f}% won, "
-                     f"{row['average']:+.4f}% on average" if row["tried"] else "Never could be tried a second later"))
+                     f"{row['average']:+.4f}% on average" if row["tried"] else "Never could be tried a second later")
+                  + (f" ({row['late']:.1f}% had to wait for a pair to trade, the others made {row['on_time']:+.4f}%)"
+                     if row["late"] and row["on_time"] is not None else ""))
         for row in result.get("waiting", []):
             print(f"waiting, {row['account'][0]}:")
             for name, place in row["places"].items():

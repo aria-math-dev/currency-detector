@@ -10,6 +10,11 @@ from arbitrage.history import DAY, add_up, look_through, read_trades
 from arbitrage.panels import draw_history
 
 
+def next_time(side, t):
+    """The first second from t on in which there was a price, or None."""
+    return next((s for s in range(t, len(side)) if not math.isnan(side[s])), None)
+
+
 def row(price, when, buyer_waits):
     return f"1,{price},2.5,1,1,{when},{buyer_waits},True\n".encode()
 
@@ -46,10 +51,18 @@ class HistoryTests(unittest.TestCase):
             day[(base, quote)] = (array("d", sell), array("d", buy), array("d", sell), array("d", buy), array("d", sell), array("d", buy), 1, 10)
             rates[(base, quote)], rates[(quote, base)] = sell, buy
         loops = [loop for loop in permutations("ABCD", 3) if loop[0] == min(loop)]
-        checked, highest, expected = 0, -9, [[0, 0, 0, 0.0] for _ in fees]
+        checked, highest, expected = 0, -9, [[0, 0, 0, 0.0, 0, 0.0] for _ in fees]
 
         def gain(loop, t):
             return sum(rates[(loop[i], loop[(i + 1) % 3])][t] for i in range(3))
+
+        def a_second_later(loop, t):
+            """(what the loop brings, whether a pair had to be waited for), or None if the day ended first."""
+            sides = [rates[(loop[i], loop[(i + 1) % 3])] for i in range(3)]
+            times = [next_time(side, t + 1) for side in sides]
+            if None in times:
+                return None
+            return sum(side[s] for side, s in zip(sides, times)), max(times) > t + 1
 
         for t in range(seconds):
             known = [(gain(loop, t), loop) for loop in loops if not math.isnan(gain(loop, t))]
@@ -58,22 +71,27 @@ class HistoryTests(unittest.TestCase):
             checked += 1
             best, loop = max(known)
             highest = max(highest, best)
-            later = gain(loop, t + 1) if t + 1 < seconds else math.nan
+            later = a_second_later(loop, t)
             for fee, result in zip(fees, expected):
                 cost = 3 * math.log(1 - fee)
                 if best + cost > 0:
                     result[0] += 1
-                    if not math.isnan(later):
+                    if later:
+                        value = 100 * math.expm1(later[0] + cost)
                         result[1] += 1
-                        result[2] += later + cost > 0
-                        result[3] += 100 * math.expm1(later + cost)
+                        result[2] += later[0] + cost > 0
+                        result[3] += value
+                        result[4] += later[1]
+                        result[5] += value if later[1] else 0
         answer = look_through(day, fees)
         self.assertEqual((answer["checked"], answer["loops"], answer["trades"]), (checked, 8, 60))
         self.assertAlmostEqual(answer["highest_fee"], 1 - math.exp(-highest / 3))
         for level, result in zip(answer["levels"], expected):
             self.assertGreater(result[1], 10)
-            self.assertEqual([level["open"], level["tried"], level["won"]], result[:3])
+            self.assertEqual([level["open"], level["tried"], level["won"], level["late"]], result[:3] + [result[4]])
             self.assertAlmostEqual(level["sum"], result[3])
+            self.assertAlmostEqual(level["late_sum"], result[5])
+            self.assertGreater(level["late"], 10)     # quiet pairs are waited for, not left out
 
     @unittest.skipIf(shutil.which("g++") is None, "g++ is not installed")
     def test_longer_loops_give_the_same_answer_as_trying_every_loop(self):
@@ -97,20 +115,24 @@ class HistoryTests(unittest.TestCase):
         answer = look_through(day, fees, longest=4)
         self.assertEqual(answer["loops"], len(loops))
         for fee, level in zip(fees, answer["levels"]):
-            opened = tried = won = 0
+            opened = tried = won = late = 0
             total = 0.0
             for t in range(seconds):
                 known = [(gain(loop, t, fee), loop) for loop in loops if not math.isnan(gain(loop, t, fee))]
                 if not known or max(known)[0] <= 1e-12:
                     continue
                 opened += 1
-                later = gain(max(known)[1], t + 1, fee) if t + 1 < seconds else math.nan
-                if not math.isnan(later):
+                loop = max(known)[1]
+                sides = [rates[(loop[i], loop[(i + 1) % len(loop)])] for i in range(len(loop))]
+                times = [next_time(side, t + 1) for side in sides]
+                if None not in times:
+                    later = sum(side[s] for side, s in zip(sides, times)) + len(loop) * math.log(1 - fee)
                     tried += 1
+                    late += max(times) > t + 1
                     won += later > 1e-12
                     total += 100 * math.expm1(later)
             self.assertGreater(tried, 10)
-            self.assertEqual([level["open"], level["tried"], level["won"]], [opened, tried, won])
+            self.assertEqual([level["open"], level["tried"], level["won"], level["late"]], [opened, tried, won, late])
             self.assertAlmostEqual(level["sum"], total)
 
     def test_adding_up_days(self):
