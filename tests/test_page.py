@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from arbitrage.engine import find_arbitrage
 from arbitrage.graph import build_edges
-from arbitrage.circle import choose_names, seat_blocks
+from arbitrage.circle import choose_names, label_spots, nearest, seat_blocks, spread_labels
 from arbitrage.formats import day_change, number, price, turns
 from arbitrage.page import Answer, Past, draw_view, error_page, finished_page, get_moments, live_update, saved_page
 from arbitrage.panels import draw_market_chart
@@ -72,10 +72,10 @@ class PageTests(unittest.TestCase):
     def test_gain_is_green_and_loss_is_red(self):
         quotes = load_file("snapshot")
         gain, loss = view(quotes, 0), view(quotes, 0.001)
-        self.assertIn("--tone:var(--up)", gain)
-        self.assertIn("--tone:var(--down)", loss)
-        self.assertNotIn("--tone:var(--up)", loss)
-        self.assertIn("0 of 8 pay at the chosen fee, none after real fees", loss)
+        self.assertIn('class="trades" fill="none" stroke="var(--up)"', gain)
+        self.assertIn('class="trades" fill="none" stroke="var(--down)"', loss)
+        self.assertNotIn('class="trades" fill="none" stroke="var(--up)"', loss)
+        self.assertIn("0 of 8 make money at the chosen fee, none after real fees", loss)
         self.assertIn("8 of 8" if "8 of 8" in gain else "3 of 8", gain)
         self.assertRegex(gain, r'<dt>Loss, real fees</dt><dd><span class="down">\u2212\d')   # a loss is never hidden
 
@@ -85,7 +85,7 @@ class PageTests(unittest.TestCase):
         self.assertEqual(find_arbitrage(build_edges(quotes)), [])
         screen = finished_page("all", [quotes], 0)
         self.assertIn('<dt>Loss, no fee</dt><dd><span class="down">', screen)
-        self.assertIn("--tone:var(--down)", screen)
+        self.assertIn('class="trades" fill="none" stroke="var(--down)"', screen)
 
     def test_the_map_shows_profit_and_loss_together(self):
         screen = view(load_file("snapshot"), 0)
@@ -93,7 +93,7 @@ class PageTests(unittest.TestCase):
         self.assertRegex(screen, r'<dt>Profit, no fee</dt><dd><span class="up">\+\d')
         self.assertRegex(screen, r'<dt>Loss, real fees</dt><dd><span class="down">\u2212\d')
         self.assertRegex(screen, r' &gt; [A-Z]+: <b class="down">loss \u2212')
-        losing = [part.split("</g>")[0] for part in screen.split('class="glow real"')[1:]]
+        losing = [part.split("</g>")[0] for part in screen.split('class="trades real"')[1:]]
         self.assertEqual(len(losing), 3)
         self.assertIn('stroke="var(--down)"', losing[0])
         # Every red arrow is solid and has its rate, just like the green ones.
@@ -102,7 +102,16 @@ class PageTests(unittest.TestCase):
         thin = sum(part.count("url(#head-down") for part in losing)
         self.assertGreaterEqual(thick, 2)
         self.assertEqual(screen.count('<text class="thin down"'), thin - thick)
-        self.assertEqual(screen.count('class="box" fill="none" stroke="var(--down)"'), thick)
+        self.assertEqual(screen.count('class="box" fill="none" stroke="var(--down-box)"'), thick)
+
+    def test_labels_keep_apart_where_lines_cross(self):
+        # Most points are at one end, so a place counted in points would be far from where the letters are.
+        line = [(x, 100) for x in range(0, 40)] + [(400, 100)]
+        self.assertAlmostEqual(label_spots(line, 0.5)[3][1], 87)
+        cross = [(200, y) for y in range(-100, 301, 10)]
+        first, second = (label_spots(curve, part) for curve, part in
+                         zip((line, cross), spread_labels([line, cross], [])))
+        self.assertGreater(nearest(first, second), 30 ** 2)
 
     def test_losing_loops_stay_on_the_map(self):
         quotes, past = load_file("snapshot"), Past()
@@ -153,7 +162,7 @@ class PageTests(unittest.TestCase):
         screen = view(quotes, 0)
         self.assertIn(f"{(1.01 ** 5 - 1) * 100:+.4f}%", screen)
         self.assertIn("at least one loop pays", screen)
-        self.assertIn("0 of 2 pay at the chosen fee", view(quotes, 0.02))
+        self.assertIn("0 of 2 make money at the chosen fee", view(quotes, 0.02))
         self.assertIn("no loop of any length pays", view(load_file("snapshot"), 0.001))
 
     def test_every_currency_gets_a_seat_and_the_loop_sits_together(self):
@@ -204,10 +213,10 @@ class PageTests(unittest.TestCase):
 
     def test_break_even_leaves_out_an_exchange_that_costs_more(self):
         quotes = [{"base": a, "quote": b, "bid": 1.01, "ask": 1.02} for a, b in ("AB", "BC", "CA")]
-        self.assertIn("<dt>Break-even</dt><dd>0.99%", view(quotes, 0.001))
+        self.assertIn("<dt>Highest fee it survives</dt><dd>0.99%", view(quotes, 0.001))
         quotes[0]["least_fee"] = 0.05
         for fee in (0, 0.001):   # the same answer whatever fee was chosen
-            self.assertIn("<dt>Break-even</dt><dd>0%", view(quotes, fee))
+            self.assertIn("<dt>Highest fee it survives</dt><dd>0%", view(quotes, fee))
 
     def test_the_recorded_page_says_when_and_how_trading_went(self):
         screen = finished_page("recorded", get_moments("recorded"), 0.0001)
@@ -217,10 +226,10 @@ class PageTests(unittest.TestCase):
         self.assertIn("6 gaps of at least 1 cent each", screen)
         forex = finished_page("forex", [make_recording_quotes()], 0)
         self.assertIn("LIVE FOREX RATES, LAST PRICE 25 DEC 2026, 07:30 UTC", forex)
-        self.assertIn("<th>Most in", forex)
+        self.assertIn("<th>Most you can put in", forex)
         self.recording["markets"]["forex"]["newest"] = 1798183800 - 86400
         closed = finished_page("recorded-forex", get_moments("recorded-forex"), 0)
-        self.assertIn("FOREX (CLOSED), LAST PRICE 24 DEC 2026, 07:30 UTC", closed)
+        self.assertIn("REAL FOREX RATES (CLOSED), LAST PRICE 24 DEC 2026, 07:30 UTC", closed)
 
     def test_pair_without_day_prices(self):
         quotes = copy.deepcopy(load_file("snapshot"))
@@ -260,7 +269,7 @@ class PageTests(unittest.TestCase):
         self.assertEqual(loss, real)
         self.assertLess(loss, 0)
         self.assertAlmostEqual(now / before, 1.0002)
-        chart = second.split("change per tick")[1].split("</section>")[0]
+        chart = second.split("moved each time")[1].split("</section>")[0]
         self.assertEqual(chart.count("<i "), STEPS)
         self.assertIn("+0.020%", chart)
 
@@ -269,7 +278,7 @@ class PageTests(unittest.TestCase):
         charts = screen.split('id="charts0"')[1].split('id="desk0"')[0]
         self.assertEqual(charts.count('class="strip"'), 3)
         self.assertEqual(charts.count("<i "), 3 * (STEPS + MOMENTS - 1))
-        after = charts.split("Same loop, real fees")[1].split("</section>")[0]
+        after = charts.split("Same loop after real fees")[1].split("</section>")[0]
         self.assertIn("var(--bar-down)", after)
 
     def test_text_is_escaped(self):

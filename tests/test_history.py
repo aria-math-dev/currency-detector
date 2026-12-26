@@ -2,6 +2,7 @@ import math
 import random
 import shutil
 import unittest
+from array import array
 from itertools import permutations
 
 from arbitrage import engine
@@ -16,15 +17,19 @@ def row(price, when, buyer_waits):
 class HistoryTests(unittest.TestCase):
     def test_reads_who_was_in_a_hurry(self):
         midnight = 1_798_156_800
-        selling, buying, count = read_trades([
+        selling, buying, lowest, highest, sold, bought, step, count = read_trades([
             b"agg_trade_id,price,quantity\n",
             row(100, (midnight + 5) * 1_000_000 + 7, "True"),
             row(101, (midnight + 5) * 1_000_000 + 9, "False"),
+            row(103, (midnight + 5) * 1_000_000 + 11, "False"),
             row(102, (midnight + 5) * 1000 + 900, "true"),       # older files count in milliseconds
             row(999, (midnight - 1) * 1_000_000, "True")], midnight)
-        self.assertEqual((count, len(selling)), (3, DAY))
+        self.assertEqual((count, len(selling)), (4, DAY))
         self.assertAlmostEqual(math.exp(selling[5]), 102)        # the last one in that second
-        self.assertAlmostEqual(math.exp(buying[5]), 1 / 101)
+        self.assertAlmostEqual(math.exp(buying[5]), 1 / 103)
+        self.assertAlmostEqual(math.exp(lowest[5]), 100)         # and the worst one
+        self.assertAlmostEqual(math.exp(highest[5]), 1 / 103)
+        self.assertEqual((sold[5], bought[5], step), (100 * 2.5, 103 * 2.5, 1))
         self.assertTrue(math.isnan(selling[6]))
 
     @unittest.skipIf(shutil.which("g++") is None, "g++ is not installed")
@@ -38,7 +43,7 @@ class HistoryTests(unittest.TestCase):
         for base, quote in ("AB", "BC", "AC", "CD", "AD", "BD"):
             sell = [math.log(rng.gauss(1, 0.002)) if rng.random() < 0.6 else math.nan for _ in range(seconds)]
             buy = [math.log(rng.gauss(1, 0.002)) if rng.random() < 0.6 else math.nan for _ in range(seconds)]
-            day[(base, quote)] = (sell, buy, 10)
+            day[(base, quote)] = (array("d", sell), array("d", buy), array("d", sell), array("d", buy), array("d", sell), array("d", buy), 1, 10)
             rates[(base, quote)], rates[(quote, base)] = sell, buy
         loops = [loop for loop in permutations("ABCD", 3) if loop[0] == min(loop)]
         checked, highest, expected = 0, -9, [[0, 0, 0, 0.0] for _ in fees]
@@ -81,7 +86,7 @@ class HistoryTests(unittest.TestCase):
         for base, quote in ("AB", "BC", "AC", "CD", "AD", "BD"):
             sell = [math.log(rng.gauss(1, 0.002)) if rng.random() < 0.7 else math.nan for _ in range(seconds)]
             buy = [math.log(rng.gauss(1, 0.002)) if rng.random() < 0.7 else math.nan for _ in range(seconds)]
-            day[(base, quote)] = (sell, buy, 10)
+            day[(base, quote)] = tuple(array("d", side) for side in (sell, buy) * 3) + (1, 10)
             rates[(base, quote)], rates[(quote, base)] = sell, buy
         loops = [loop for length in (3, 4) for loop in permutations("ABCD", length) if loop[0] == min(loop)]
 

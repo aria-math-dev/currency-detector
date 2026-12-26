@@ -25,7 +25,7 @@ jobs:
           Start-Process cmd -ArgumentList '/c', 'start.bat'
           Start-Sleep 30
           $page = Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:8000/?source=all&pause=1"
-          if ($page.Content -notmatch 'LIVE BINANCE AND RUPEE RATES') { exit 1 }
+          if ($page.Content -notmatch 'LIVE CRYPTO AND RUPEE PRICES') { exit 1 }
 
   # Uses real Binance prices, so it can fail when Binance is unreachable.
   live-prices:
@@ -47,7 +47,7 @@ jobs:
           python3 main.py serve &
           sleep 2
           curl --fail --silent --show-error -o screen.html "http://127.0.0.1:8000/?source=all&pause=1"
-          grep -q "LIVE BINANCE AND RUPEE RATES" screen.html
+          grep -q "LIVE CRYPTO AND RUPEE PRICES" screen.html
           grep -q ">INR</text>" screen.html
           for source in forex india; do
             curl --silent --show-error -o $source.html "http://127.0.0.1:8000/?source=$source&pause=1"

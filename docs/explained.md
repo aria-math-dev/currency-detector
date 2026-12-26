@@ -75,7 +75,9 @@ A second pretend trader sends all orders at once. That is faster, but it needs m
 
 `risk.py` stops an account that lost too much, lost too often in a row, or when somebody creates a file named `STOP`.
 
-**The result:** in 30 days of real trades it only earned on average when trading was free. With a fee of 0.01% or more it lost.
+**The result:** in a year of real trades it only earned on average when trading was free. With a fee of 0.01% or more it lost.
+
+**Could you wait for a better price?** That was tested too (`history.py`, `cpp/waiting.h`). One order names a price and waits, the other two follow when it fills. It lost as well, even without a fee: people take your offer mostly when the price is about to move against you. Traders call this adverse selection.
 
 ## Questions to expect
 
@@ -86,5 +88,6 @@ A second pretend trader sends all orders at once. That is faster, but it needs m
 | Why two searches? | One says if any loop pays. The other finds the best. |
 | Why C++? | The search after every price. Everything else stays in Python. |
 | Why does it lose money? | Prices move before the orders arrive, and fees are larger than the gaps. |
+| Why not use waiting orders? | Tested on real trades: they fill when the price turns against you, so they lost too. |
 | How do you know the search is right? | It is compared with trying every possible loop on hundreds of random markets. |
-| What would you do next? | Try longer loops on the past trades, with a delay shorter than a second. |
+| What would you do next? | Test with a delay shorter than a second, using recorded order books instead of trades. |

@@ -6,7 +6,8 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [.github/workflows/history.yml]   # and whenever this file changes
+    # and whenever the test changes
+    paths: [.github/workflows/history.yml, arbitrage/history.py, cpp/history.h, cpp/waiting.h]
 
 permissions:
   contents: write
@@ -14,11 +15,15 @@ permissions:
 jobs:
   history:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v5
       - run: python3 main.py build
-      - run: python3 main.py history --days 365
+      - name: Look through the trades
+        run: |
+          python3 main.py history --days 365 | tee log.txt
+          awk '/^(fee 0%|waiting,)/ {if (b) print b; b = "::notice title=Result::"}
+               /^(fee|waiting,|  waiting)/ {gsub("%", "%25"); b = b $0 "%0A"} END {print b}' log.txt
       - run: python3 -m unittest
       - name: Save the result and the page
         run: |

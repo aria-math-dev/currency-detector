@@ -1,13 +1,18 @@
 """Draws the currencies in a circle, with an arrow and a rate for each trade."""
 
 import math
+from bisect import bisect
 from html import escape
+from itertools import accumulate
 
 from arbitrage.detector import reprice
 from arbitrage.formats import colour, day_change, price
 
 CROWDED = 10    # with more currencies than this, smaller circles and not every pair gets a label
-LABELS = 3      # how many pairs outside the loop get one then
+LABELS = 0      # how many pairs outside the loops get a label then: none, the loops need the room
+LABEL = 62           # half the length of the longest label
+ENOUGH = 34 ** 2     # a label with this much room around it needs no more
+LINE_WEIGHT = 0.12   # how much a label dislikes another trade's line, compared to another label
 CENTRE = (480, 412)
 RADIUS = 318
 
@@ -54,8 +59,12 @@ class Seats:
 
     def pull(self, a, b):
         """How far a trade of a loop bends towards the centre. Between close seats more, to pass below the labels."""
+        return 0.6 if self.crowded and self.apart(a, b) <= 3 else 0.35
+
+    def apart(self, a, b):
+        """How many seats lie between them, the shorter way round."""
         steps = abs(self.names.index(a) - self.names.index(b))
-        return 0.6 if self.crowded and min(steps, self.count - steps) <= 3 else 0.35
+        return min(steps, self.count - steps)
 
     def low(self, a, b):
         """True if the space between two neighbours is in the lower half."""
@@ -68,10 +77,20 @@ class Seats:
         control = [middle[i] + (CENTRE[i] - middle[i]) * pull for i in (0, 1)]
         if math.dist(middle, CENTRE) < 40:   # straight across: bend it a little to one side
             control = [middle[0] + (end[1] - start[1]) * 0.12, middle[1] - (end[0] - start[0]) * 0.12]
+        # Between close seats: a wide U with room for a label, instead of a hairpin.
+        near = self.crowded and self.apart(a, b) <= 3
+        # The closer the seats, the more the U widens, or its end would be too sharp for a label.
+        wide = {1: 0.5, 2: 0.3, 3: 0.12}.get(self.apart(a, b), 0)
+        turns = [[place[i] + (CENTRE[i] - place[i]) * pull * 0.67 + (place[i] - other[i]) * wide for i in (0, 1)]
+                 for place, other in ((start, end), (end, start))]
         points = []
         for step in range(61):
             t = step / 60
-            point = tuple((1 - t) ** 2 * start[i] + 2 * t * (1 - t) * control[i] + t ** 2 * end[i] for i in (0, 1))
+            if near:
+                point = tuple((1 - t) ** 3 * start[i] + 3 * t * (1 - t) ** 2 * turns[0][i]
+                              + 3 * t ** 2 * (1 - t) * turns[1][i] + t ** 3 * end[i] for i in (0, 1))
+            else:
+                point = tuple((1 - t) ** 2 * start[i] + 2 * t * (1 - t) * control[i] + t ** 2 * end[i] for i in (0, 1))
             if math.dist(point, start) >= self.node + 3 and math.dist(point, end) >= self.node + 7:
                 points.append(point)
         return points
@@ -142,6 +161,7 @@ class Drawing:
         self.grey = self.strong = self.words = self.pulses = self.second = ""
         self.taken = list(seats.places.values())   # places no other label may cover
         self.waiting = []                          # labels whose place is chosen at the end
+        self.bright = []                           # the coloured curves, which a label would rather not sit on
 
     def line(self, points, extra):
         return f'<use href="#{self.shapes.name(points)}" {extra}/>'
@@ -160,7 +180,7 @@ class Drawing:
         """
         parts = label_places.get(layout)
         if parts is None:
-            parts = spread_labels([points for points, _, _, _ in self.waiting], self.taken)
+            parts = spread_labels([points for points, _, _, _ in self.waiting], self.taken, self.bright)
             if len(label_places) > 200:
                 label_places.clear()   # another visitor may do this too, so parts is kept here
             label_places[layout] = parts
@@ -174,34 +194,67 @@ label_places = {}   # graph layout -> where its labels go
 
 
 def label_spots(points, part):
-    """Five points under a label that sits this far along the curve."""
-    length = sum(math.dist(points[i], points[i + 1]) for i in range(len(points) - 1))
-    half = min(0.3, 58 / length)   # a label is a little under 120 units long
-    return [points[round(max(0, min(1, part + half * shift)) * (len(points) - 1))]
-            for shift in (-1, -0.5, 0, 0.5, 1)]
+    """Seven points in the middle of the letters of a label that sits this far along the curve."""
+    along = [0, *accumulate(math.dist(p, q) for p, q in zip(points, points[1:]))]
+    side = 13 if points[0][0] <= points[-1][0] else -13   # letters stand on the line, read from left to right
+    spots = []
+    for shift in (-1, -0.67, -0.33, 0, 0.33, 0.67, 1):
+        i = min(bisect(along, part * along[-1] + shift * LABEL), len(points) - 1) or 1
+        (x, y), (u, v) = points[i - 1], points[i]
+        step = along[i] - along[i - 1] or 1
+        spots.append((x + (v - y) / step * side, y - (u - x) / step * side))
+    return spots
 
 
-def spread_labels(curves, fixed):
-    """Slide the labels along their curves until each has as much room as it can get."""
-    steps = [step / 100 for step in range(20, 82, 2)]
+def nearest(spots, others):
+    """The smallest squared distance between two groups of points."""
+    return min(((x - u) ** 2 + (y - v) ** 2 for x, y in spots for u, v in others), default=ENOUGH)
+
+
+def spread_labels(curves, fixed, bright=()):
+    """Slide the labels along their curves until each has as much room as it can get.
+
+    Other labels count most. A line of another trade counts too, but a label may come closer to it.
+    """
+    steps = [step / 100 for step in range(14, 88, 2)]
     # The points under each label, for every place it could take. Worked out once.
     options = [[label_spots(points, part) for part in steps] for points in curves]
-    chosen = [len(steps) // 2] * len(curves)
-    for _ in range(6):
-        before = list(chosen)
-        for i in range(len(curves)):
-            others = list(fixed)
-            for k in range(len(curves)):
-                if k != i:
-                    others += options[k][chosen[k]]
+    # The places where the whole label fits on its curve.
+    ends = [min(0.45, LABEL / sum(math.dist(p, q) for p, q in zip(points, points[1:]))) for points in curves]
+    fits = [[place for place, part in enumerate(steps) if end <= part <= 1 - end] for end in ends]
+    # How far each place is from what never moves: other places that are taken, and the lines of other trades.
+    still = [[min(nearest(spots, fixed), ENOUGH) for spots in places] for places in options]
+    clear = [[LINE_WEIGHT * min(nearest(spots[::2], [point for line in bright if line is not curve
+                                                    for point in line[::4]]), ENOUGH) for spots in places]
+             for curve, places in zip(curves, options)]
+    known = {}
 
-            def room(place):
-                return min(((x - u) ** 2 + (y - v) ** 2 for x, y in options[i][place] for u, v in others),
-                           default=0)
+    def between(i, place, k, other):
+        """How far apart two labels are at these places. Asked again and again, so worked out once."""
+        key = (i, place, k, other) if i < k else (k, other, i, place)
+        if key not in known:
+            known[key] = nearest(options[i][place], options[k][other])
+        return known[key]
 
-            chosen[i] = max(range(len(steps)), key=room)
-        if chosen == before:
-            break   # nothing moved, so more rounds change nothing
+    def room(i, place, chosen):
+        near = min((between(i, place, k, chosen[k]) for k in range(len(curves)) if k != i), default=ENOUGH)
+        return min(near, still[i][place]) + clear[i][place]
+
+    best = None
+    for start, jump in ((len(steps) // 2, 0), (0, 7), (3, 11)):
+        # One start may get stuck, three seldom do. With a jump, every label starts somewhere else.
+        chosen = [min(fits[i], key=lambda place: abs(place - (start + jump * i) % len(steps)))
+                  for i in range(len(curves))]
+        for _ in range(8):
+            before = list(chosen)
+            for i in range(len(curves)):
+                chosen[i] = max(fits[i], key=lambda place: room(i, place, chosen))
+            if chosen == before:
+                break   # nothing moved, so more rounds change nothing
+        rooms = sorted(room(i, chosen[i], chosen) for i in range(len(curves)))
+        if best is None or rooms > best[0]:   # the most crowded label decides
+            best = rooms, chosen
+    chosen = best[1]
     return [steps[place] for place in chosen]
 
 
@@ -224,6 +277,8 @@ def draw_neighbours(art, source, target, label, back, tone):
     lines += art.line(seats.along(target, source, RADIUS - 9, seats.node + 7, seats.node + 12),
                       f'stroke-width="2" marker-end="url(#head{end})"')
     art.pulses += art.line(outer, 'class="pulse" stroke-width="4"')
+    if seats.crowded and len(label.split("<")[0]) >= 15:   # too long to fit beside the next trade's
+        label = label.split(" ", 1)[1]
     spare = -16 if seats.crowded else 0   # a long rate may reach past the middle of its currencies
     art.write(seats.along(source, target, RADIUS + 27, spare, spare), label, "rate",
               lift=12 if seats.low(source, target) else 0)
@@ -233,9 +288,9 @@ def draw_neighbours(art, source, target, label, back, tone):
     half = min(16, 180 / seats.count - turn_for(6), math.degrees((len(back) + 2) * 4.3 / radius))
     middle = seats.angles[source] + seats.turn(source, target) * 180 / seats.count
     art.words += art.line(arc(middle - half, middle + half, radius),
-                          f'class="box" fill="none" stroke="var(--{tone})" stroke-opacity=".42" stroke-width="26"')
+                          f'class="box" fill="none" stroke="var(--{tone}-box)" stroke-width="22"')
     art.write(seats.along(source, target, radius), back, "rate box", lift=6)
-    art.taken += [on_circle(middle + shift * half, radius) for shift in (-1, 0, 1)]
+    art.taken += [on_circle(middle + shift * half, radius) for shift in (-1, -0.5, 0, 0.5, 1)]
     return lines
 
 
@@ -254,7 +309,9 @@ def draw_real_loops(art, answer, quotes_by_pair):
     rates, seats, through = best_rates(answer.real_edges), art.seats, []
     drawn, ringed = set(), set(answer.path)
     # Between two neighbours there is only room for one trade. The first loop has it if it needs it.
-    rim = {frozenset(trade) for trade in zip(answer.path, answer.path[1:])}
+    chosen_rates = best_rates(answer.edges)
+    first = {frozenset(trade): {trade: price(chosen_rates[trade])} for trade in zip(answer.path, answer.path[1:])}
+    rim = set(first)
     for loop in answer.steady:
         tone, path, lines = colour(loop["profit_percent"]), loop["path"], ""
         if path == answer.path and math.isclose(loop["profit_percent"], answer.ranked[0]["profit_percent"]):
@@ -264,14 +321,19 @@ def draw_real_loops(art, answer, quotes_by_pair):
                 continue
             drawn.add((source, target))
             pair = frozenset((source, target))
+            if tone == art.tone and pair in first and price(rates[(source, target)]) == first[pair].get((source, target)):
+                continue   # the first loop already shows this trade, in this colour and at this rate
             label = f"{escape(source)} {price(rates[(source, target)])}{trend_mark(quotes_by_pair[pair])}"
             if seats.turn(source, target) and pair not in rim:
                 rim.add(pair)
                 lines += draw_neighbours(art, source, target, label, way_back(seats, source, target, rates), tone)
                 continue
-            points = seats.across(source, target, seats.pull(source, target) + 0.25)   # beside the first loop's
+            # Beside the first loop's curve, and further from it where both are short.
+            pull = seats.pull(source, target) + (0.38 if seats.crowded and seats.apart(source, target) <= 3 else 0.25)
+            points = seats.across(source, target, pull)
             through += points[8:-8:6]
             art.waiting.append((points, label, -8, tone))
+            art.bright.append(points)
             lines += art.line(points, f'stroke-width="2.6" marker-end="url(#head-{tone}{art.shapes.view_id})"')
             art.pulses += art.line(points, 'class="pulse" stroke-width="2.6"')
         for name in path[:-1]:
@@ -279,7 +341,7 @@ def draw_real_loops(art, answer, quotes_by_pair):
                 ringed.add(name)
                 x, y = seats.places[name]
                 lines += f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{seats.node:.1f}" fill="#171b23" stroke-width="4"/>'
-        art.second += (f'<g class="glow real" fill="none" stroke="var(--{tone})" style="--tone:var(--{tone})">'
+        art.second += (f'<g class="trades real" fill="none" stroke="var(--{tone})">'
                        f"{lines}</g>")
     return through
 
@@ -291,6 +353,7 @@ def draw_across(art, source, target, label):
     art.strong += art.line(points, f'stroke-width="2.6" marker-end="url(#head{end})"')
     art.pulses += art.line(points, 'class="pulse" stroke-width="2.6"')
     art.waiting.append((points, label, -8, art.tone))
+    art.bright.append(points)
     return points
 
 
@@ -375,7 +438,7 @@ def draw_moment(shapes, seats, quotes, answer, labelled):
     art.write_waiting(layout)
     art.taken += through
 
-    used = {frozenset(trade) for trade in trades}
+    used = {frozenset(trade) for path in (path or [], *second) for trade in zip(path, path[1:])}
     others = [quote for quote in quotes if frozenset((quote["base"], quote["quote"])) not in used]
     if not seats.crowded:
         draw_pair_lines(art, others)
@@ -393,7 +456,7 @@ def draw_moment(shapes, seats, quotes, answer, labelled):
             nodes += f'<circle {spot} fill="#242833" stroke="#6b717e" stroke-width="2"/>'
         names += f'<text class="name" x="{x:.1f}" y="{y + 7:.1f}">{escape(name)}</text>'
     return (f'<g fill="none" stroke-width="1.5">{art.grey}</g>{nodes}'
-            f'<g class="glow" fill="none" stroke="var(--{art.tone})" style="--tone:var(--{art.tone})">'
+            f'<g class="trades" fill="none" stroke="var(--{art.tone})">'
             f"{art.strong}{rings}</g>{art.second}{art.pulses}{art.words}{names}")
 
 
@@ -416,7 +479,7 @@ def draw_graph(shapes, moments, answers):
     if seats.crowded:   # so many lines that they are drawn once, faintly, behind every tick
         art = Drawing(shapes, seats, "up")
         draw_pair_lines(art, moments[0])
-        behind = f'<g fill="none" stroke-width="1.2" opacity=".45">{art.grey}</g>'
+        behind = f'<g fill="none" stroke-width="1" opacity=".22">{art.grey}</g>'
     return (f'<div class="graph{" crowded" if seats.crowded else ""}" id="graph{shapes.view_id}">'
             f'<svg viewBox="0 0 960 812" role="img" '
             f'aria-label="Currencies in a circle, with an arrow and a rate for each trade">'

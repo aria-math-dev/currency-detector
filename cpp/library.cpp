@@ -3,6 +3,7 @@
 
 #include "engine.h"
 #include "history.h"
+#include "waiting.h"
 #include "search.h"
 
 #ifdef _WIN32
@@ -118,4 +119,31 @@ EXPORT long long history_day(int nodeCount, int tradeCount, const int* source, c
         results[i * 4 + 3] = found[i].sum;
     }
     return checked;
+}
+
+// The same day for people who name a price and wait, see waiting.h. waiters has 4 numbers for each of them: the
+// fee to wait, the fee in a hurry, the place (0 last, 1 first, 2 own price) and the margin. Writes 6 numbers for
+// each of them and each trade that waited: placed, filled, finished, won, sum and dollars.
+EXPORT void waiting_day(int nodeCount, int tradeCount, const int* source, const int* target, int seconds,
+                        const double* gain, const double* worst, const double* amount, const double* priceStep,
+                        int waiterCount, const double* waiters, int firstTrade, int step, double* results) {
+    std::vector<double> rest;
+    std::vector<int> route;
+    WaitingMarket market(seconds, nodeCount, gain, worst, amount, priceStep, std::vector<int>(source, source + tradeCount),
+                         std::vector<int>(target, target + tradeCount));
+    for (int trade = firstTrade; trade < tradeCount; trade += step) {
+        market.waysHome(trade, rest, route);
+        for (int i = 0; i < waiterCount; i++) {
+            const double* row = waiters + i * 4;
+            Waiter waiter{row[0], row[1], static_cast<decltype(Waiter::place)>((int)row[2]), row[3]};
+            WaitingResult found = market.wait(trade, rest, route, waiter);
+            double* out = results + ((size_t)i * tradeCount + trade) * 6;
+            out[0] = (double)found.placed;
+            out[1] = (double)found.filled;
+            out[2] = (double)found.judged;
+            out[3] = (double)found.won;
+            out[4] = found.sum;
+            out[5] = found.dollars;
+        }
+    }
 }

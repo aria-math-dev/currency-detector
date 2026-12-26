@@ -166,8 +166,8 @@ def draw_tracks(track, pair, fee, film):
     title = f"Best loop, {fee_words(fee)}"
     empty = 0 if film else max(0, STEPS - len(track))   # a live page starts empty and fills up from the right
     charts = ""
-    for name, values, digits in ((title, gains, 3), ("Same loop, real fees", real, 3),
-                                 (f"{pair}, change per tick", changes, 3)):
+    for name, values, digits in ((title, gains, 3), ("Same loop after real fees", real, 3),
+                                 (f"How much {pair} moved each time", changes, 3)):
         values = [0.0] * empty + list(values)
         if film:
             values = values[1:]   # so the newest bar on the right is the tick on the screen
@@ -205,7 +205,7 @@ def draw_market_chart(quotes, prices, count):
         day = day_change(quote)
         names += f'<i title="{escape(pair)}{"" if day is None else f", 24 hours {percent(day, 2)}"}"></i>'
     ends = "".join(f"<span>{percent(value, 3) if value else 0}</span>" for value in (top, bottom))
-    return (f'<section class="chart"><h2>Change in {STEPS} ticks, {len(pairs)} pairs</h2><div class="plot">'
+    return (f'<section class="chart"><h2>How far all {len(pairs)} pairs moved in the last {STEPS} updates</h2><div class="plot">'
             f'<div class="moves">{turns(pictures)}<div class="bars" aria-hidden="true">{names}</div></div>'
             f'<div class="axis">{ends}</div></div></section>')
 
@@ -214,8 +214,8 @@ def draw_fee_chart(by_fee, everything):
     """by_fee: (fee, profit of the best loop at that fee), lowest fee first. Up to the break-even fee it pays."""
     if not by_fee:
         return '<section class="chart"><h2>No loops in this market</h2></section>'
-    name = "Best loop" if everything else "Best loop without the rupee"
-    return draw_chart(f"{name}, fee 0 to {number(by_fee[-1][0] * 100, 3)}%", [gain for _, gain in by_fee],
+    without = "" if everything else ", rupee left out"
+    return draw_chart(f"What a higher fee does: from 0 to {number(by_fee[-1][0] * 100, 3)}%{without}", [gain for _, gain in by_fee],
                       [f"Fee {number(fee * 100, 3)}%:" for fee, _ in by_fee], 4)
 
 
@@ -255,8 +255,8 @@ def status_numbers(answer, quotes, fee):
                             f'{percent(gain, 3)}</span> ({draw_gain(gain, in_dollars(loop, gain, quotes))})'))
         money = in_dollars(best, 0, quotes)
         if money:
-            numbers.append(("Most In", f"${cash(money[0])}"))
-    numbers.append(("Break-even", number(answer.limit * 100, 3) + "%"))
+            numbers.append(("Most you can put in", f"${cash(money[0])}"))
+    numbers.append(("Highest fee it survives", number(answer.limit * 100, 3) + "%"))
     return "".join(f"<div><dt>{name}</dt><dd>{value}</dd></div>" for name, value in numbers)
 
 
@@ -291,15 +291,16 @@ def draw_loops(answer, quotes):
         return '<p class="note">There are no loops in this market.</p>'
     paying = sum(loop["profit_percent"] > 0 for loop in answer.ranked)
     real = sum(loop["real_percent"] > 0 for loop in answer.ranked)
-    title = f"Best loops: {paying} of {len(answer.ranked)} pay at the chosen fee, {real or 'none'} after real fees"
+    title = (f"Best loops now: {paying} of {len(answer.ranked)} make money at the chosen fee, "
+             f"{real or 'none'} after real fees")
     if answer.finished < answer.currencies:
-        title += f" (of loops with up to {answer.finished} trades)"
+        title += f". Searched: loops of up to {answer.finished} trades"
     rows = draw_loop_rows(answer.ranked, quotes)
     if answer.rupee:
         rows += ('<tr><td class="way" colspan="4">Best loops of 3 trades through the rupee'
                  + draw_loop_rows(answer.rupee, quotes))
     return (f"<h2>{title}</h2><table><tr><th>Trades<th>At the chosen fee<th>After real fees"
-            f"<th>Most in{rows}</table>")
+            f"<th>Most you can put in{rows}</table>")
 
 
 def draw_verdict(cycle):
@@ -331,7 +332,7 @@ def draw_proof(path, edges, cycle, real_percent):
         verdict = "below zero, so this is a negative cycle and the loop pays"
     else:
         verdict = "not below zero, so the loop loses money"
-    return (f'<section class="loops" tabindex="0" aria-label="Why"><h2>Why: the weights of the best loop</h2><table>'
+    return (f'<section class="loops" tabindex="0" aria-label="Why"><h2>How the program knows: it adds up the weights of the best loop</h2><table>'
             f"<tr><th>Trade<th>Rate after fee<th>Weight = &minus;log(rate)<th>Running total{rows}</table>"
             f'<p class="note">The total is <b class="{colour(-total)}">{signed(total)}</b>, {verdict}. '
             f"Turned back into money: e<sup>{signed(-total)}</sup> &minus; 1 = "
@@ -354,8 +355,8 @@ def draw_paper(paper):
         rows += (f'<tr><td>{row["delay"] * 1000:.0f} ms{HERE if row["here"] else ""}<td>{row["finished"]}<td>{row["broken"]}<td>{row["missed"]}'
                  f'<td>{row["refused"]}<td class="{colour(row["dollars"])}">'
                  f'{money} USDT')
-    return (f'<section class="loops" tabindex="0" aria-label="Paper trades"><h2>Finished test: could you have taken the money? '
-            f'{paper["seconds"] / 60:.0f} minutes of trading on paper</h2><table><tr><th>Delay of an order<th>Finished'
+    return (f'<section class="loops" tabindex="0" aria-label="Paper trades"><h2>Could you be fast enough? '
+            f'{paper["seconds"] / 60:.0f} minutes of pretend trades on real prices</h2><table><tr><th>Delay of an order<th>Finished'
             f"<th>Broken off halfway<th>Price already gone<th>Too small<th>Result{rows}</table>"
             f'<p class="note">{paper["gaps"]} gaps of at least {paper["least"] * 100:g} cent each, '
             f'{paper["promised"]:,.2f} USDT together, at a fee of {number(paper["fee"] * 100, 3)}% and at most '
@@ -374,11 +375,47 @@ def draw_history(result, rows):
                   + (f'<td>{row["won"]:.1f}%<td class="{colour(row["average"])}">{percent(row["average"], 4)}'
                      f'<td>{row["good_days"]} of {len(days)}' if tried else "<td>none<td>none<td>none"))
     trades = sum(day["trades"] for day in days)
-    return (f'<section class="loops" tabindex="0" aria-label="Past weeks"><h2>Would it have paid? {len(days)} days of real '
-            f'trades, {days[0]["date"]} to {days[-1]["date"]}</h2><table><tr><th>Fee per trade<th>Seconds in which a loop paid'
+    return (f'<section class="loops" tabindex="0" aria-label="Past weeks"><h2>Would it have made money? Tested on {len(days)} days '
+            f'of real trades, {days[0]["date"]} to {days[-1]["date"]}</h2><table><tr><th>Fee per trade<th>Seconds in which a loop paid'
             f"<th>Tried one second later<th>Tries that won<th>Average per try<th>Days with a profit{table}</table>"
             f'<p class="note">{trades:,} trades on Binance, loops of 3 trades. Prices can move within a second, so this '
             f"finds too many loops rather than too few. An ordinary Binance account pays 0.1%.</p></section>")
+
+
+def draw_waiting(result):
+    """The same weeks for a trader who names a price and waits, for each kind of account."""
+    if not result or not result.get("waiting"):
+        return ""
+
+    def average(row):
+        if not row or not row[2]:
+            return "<td>none"
+        value = row[4] / row[2]
+        return f'<td class="{colour(value)}">{percent(value, 4)}'
+
+    def amount(value):
+        return f"{'+' if value > 0 else chr(0x2212)}${abs(value):,.2f}"
+
+    table = ""
+    for row in result["waiting"]:
+        name, waiting, hurry = row["account"]
+        fees = " and ".join(f"{number(fee * 100, 3)}%" for fee in dict.fromkeys((waiting, hurry)))
+        best = row["chosen"]
+        table += (f'<tr><td>{escape(name)} ({fees}{" fee" if waiting == hurry else ""})'
+                  + average(row["places"]["last"]["total"]) + average(row["places"]["first"]["total"])
+                  + average(best and best["before"]) + average(best and best["after"])
+                  + (f'<td class="{colour(best["after"][5])}">{amount(best["after"][5] / best["days"])}' if best and best["days"]
+                     else "<td>none"))
+    days = len(result["days"])
+    return (f'<section class="loops named" tabindex="0" aria-label="Waiting orders"><h2>What if you name a price and wait? '
+            f"The same {days} days, average per loop</h2><table><tr><th>Account<th>Best price, last in line"
+            f"<th>Best price, first in line<th>Best rule, days it was picked on<th>Best rule, all later days"
+            f"<th>Dollars a day on later days{table}</table>"
+            f'<p class="note">One order of the loop waits. When it fills, the other two trades take the next prices that '
+            f"really happened. Two fees: one to wait, one in a hurry. Last in line fills only if somebody trades past its "
+            f"price, first in line as soon as anybody trades at it. The best rule may also name its own price with a safety "
+            f"margin, and choose its pairs. It is picked on the first half of the days and judged on the second. Dollars: with "
+            f"as much as the other person traded, at most $1,000 in a loop.</p></section>")
 
 
 def draw_study(result):

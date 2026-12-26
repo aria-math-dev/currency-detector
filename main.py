@@ -122,13 +122,25 @@ def main():
 
     if options.command == "history":
         try:
-            rows = add_up(history(options.days, longest=options.longest))
+            result = history(options.days, longest=options.longest)
         except RatesUnavailable as error:
             sys.exit(f"Error: {error}")
-        for row in rows:
+        for row in add_up(result):
             print(f"fee {row['fee'] * 100:g}%: a loop paid in {row['open']:,.0f} seconds ({row['share']:.4f}%). "
                   + (f"Tried a second later {row['tried']:,} times: {row['won']:.1f}% won, "
                      f"{row['average']:+.4f}% on average" if row["tried"] else "Never could be tried a second later"))
+        for row in result.get("waiting", []):
+            print(f"waiting, {row['account'][0]}:")
+            for name, place in row["places"].items():
+                placed, filled, finished, won, amount, dollars = place["total"]
+                print(f"  waiting {name}: {filled:,.0f} filled, " + (f"{won / finished * 100:.1f}% of {finished:,.0f} loops "
+                      f"won, {amount / finished:+.4f}% on average, {place['good_days']} good days, {dollars:+,.0f} dollars" if finished else "none finished"))
+            best = row["chosen"]
+            if best and best["after"][2]:
+                before, after = best["before"], best["after"]
+                print(f"  waiting, best before: {best['place']} in {', '.join(best['pairs'])}: {before[4] / before[2]:+.4f}% on "
+                      f"average, then {after[4] / after[2]:+.4f}% ({after[2]:,.0f} loops, {best['good_days']} of {best['days']} "
+                      f"days good, {after[5]:+,.2f} dollars)")
         if options.longest == 3:
             write_page()
         return

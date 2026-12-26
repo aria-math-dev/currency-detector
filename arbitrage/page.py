@@ -21,24 +21,30 @@ from arbitrage.formats import MOMENTS, STEPS, fee_name, middle_price, turns
 from arbitrage.graph import build_edges
 from arbitrage.history import add_up, load_history
 from arbitrage.panels import (draw_fee_chart, draw_feed, draw_history, draw_key, draw_loops, draw_market_chart, draw_paper,
-                              draw_proof, draw_side, draw_study, draw_tracks, status_numbers)
+                              draw_proof, draw_side, draw_study, draw_tracks, draw_waiting, status_numbers)
 from arbitrage.rates import get_quotes
 from arbitrage.record import load_recording, unpack
 from arbitrage.search import best_edges
 from arbitrage.study import load_study
 
 # source: (menu text, title of the rate feed)
-SOURCES = {"all": ("Live crypto and rupee", "LIVE BINANCE AND RUPEE RATES"),
+SOURCES = {"all": ("Live crypto and rupee", "LIVE CRYPTO AND RUPEE PRICES"),
            "forex": ("Live forex, bank rates", "LIVE FOREX RATES"),
            "india": ("Live CoinDCX, India", "LIVE COINDCX RATES"),
-           "recorded": ("Recorded crypto and rupee", "BINANCE AND RUPEE"),
-           "recorded-forex": ("Recorded forex, bank rates", "FOREX"),
-           "recorded-india": ("Recorded CoinDCX, India", "COINDCX")}
+           "recorded": ("Recorded crypto and rupee", "REAL CRYPTO AND RUPEE PRICES"),
+           "recorded-forex": ("Recorded forex, bank rates", "REAL FOREX RATES"),
+           "recorded-india": ("Recorded CoinDCX, India", "REAL COINDCX PRICES")}
 RECORDED = {"recorded": "all", "recorded-forex": "forex", "recorded-india": "india"}
 FEES = (0, 0.0001, 0.001)
 # What a small account really pays per trade. The rupee's exchange charges more, see its least_fee.
 # Forex has no fee here, because a bank earns from the difference between its bid and its ask.
 REAL_FEES = {"all": 0.001, "forex": 0, "india": 0.001}
+
+CODE = "https://github.com/aria-math-dev/currency-detector"
+# The line above every screen: what this is, who made it and where the code is.
+TITLE = ('<header><h1>Currency Arbitrage Detector</h1><p>Looks for trades in a circle, such as dollar to euro to rupee '
+         "and back, that end with more money than they began with.</p>"
+         f'<span>Rudraksha Singh Rathore</span><a href="{CODE}">Code on GitHub</a></header>')
 
 TICK = 1.2                # seconds each recorded tick is shown
 STEADY = 3                # loops with real fees on the map
@@ -231,8 +237,8 @@ def draw_view(source, moments, fee, view_id, menu, controls, past=None):
     study = draw_study(load_study()) if source == "all" else ""
     if source == "recorded":
         past_weeks = load_history()
-        study = draw_paper(load_recording()["paper"]) + (
-            draw_history(past_weeks, add_up(past_weeks)) if past_weeks else "")
+        study = (draw_history(past_weeks, add_up(past_weeks)) + draw_waiting(past_weeks) if past_weeks else "")
+        study += draw_paper(load_recording()["paper"])
     shapes_used = shapes.draw()
     return (f"{shapes_used}{menu}{draw_feed(moments, feed_title(source, quotes))}{draw_side(moments, answers, view_id)}<main>"
             f'<div class="charts" id="charts{view_id}">{charts}</div>'
@@ -253,7 +259,7 @@ def page_start(extra_head=""):
             f"Real prices tick, and a circle of all currencies lights up green when a profitable loop "
             f'opens. Pick a market and a fee, or pause it.">'
             f'<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&amp;display=swap">'
-            f"{extra_head}<style>{STYLE}</style></head><body><h1>Currency arbitrage detector</h1>{FADES}{tabs}"
+            f"{extra_head}<style>{STYLE}</style></head><body>{TITLE}{FADES}{tabs}"
             f'<input type="checkbox" id="hold" aria-label="Pause">')
 
 

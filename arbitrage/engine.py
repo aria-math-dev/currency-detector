@@ -15,7 +15,7 @@ import sys
 from arbitrage import detector, search
 
 FOLDER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "cpp")
-SOURCES = [os.path.join(FOLDER, name) for name in ("library.cpp", "engine.h", "history.h", "search.h")]
+SOURCES = [os.path.join(FOLDER, name) for name in ("library.cpp", "engine.h", "history.h", "search.h", "waiting.h")]
 LIBRARY = os.path.join(FOLDER, "build", "engine.dll" if sys.platform == "win32" else "engine.so")
 MOST_STEPS = 3_000_000   # about 30 milliseconds, only reached in very wild markets
 
@@ -52,7 +52,9 @@ def load():
             ("market_listen", whole, [handle]),
             ("market_tick", whole, [handle, whole, decimal, decimals, numbers]),
             ("history_day", ctypes.c_longlong, [whole, whole, numbers, numbers, whole, decimals, whole, whole,
-                                                decimals, decimals, decimals, numbers])]:
+                                                decimals, decimals, decimals, numbers]),
+            ("waiting_day", None, [whole, whole, numbers, numbers, whole, decimals, decimals, decimals, decimals,
+                                   whole, decimals, whole, whole, decimals])]:
         function = getattr(library, name)
         function.restype, function.argtypes = result, takes
     return library
