@@ -27,6 +27,7 @@ jobs:
       - run: python3 main.py history --days ${{ matrix.days }} --longest ${{ matrix.longest }} | tee log.txt
       - name: Keep the result
         run: |
+          sed 's/%/%25/g' log.txt | grep -E "^(fee|waiting,|  waiting)" | awk '{printf "%s%%0A", $0} END {print ""}' | sed 's/^/::notice title=Result::/'
           mkdir -p results
           cp ${{ matrix.file }} results/loops${{ matrix.longest }}_days${{ matrix.days }}.json
           grep -E "^(fee|waiting,|  waiting)" log.txt > results/loops${{ matrix.longest }}_days${{ matrix.days }}.txt
@@ -35,4 +36,9 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add results
           git commit -m "Result: loops of ${{ matrix.longest }}, ${{ matrix.days }} days"
-          for go in 1 2 3 4 5; do git pull --rebase && git push && break; sleep 10; done
+          saved=no
+          for go in 1 2 3 4 5 6; do
+            if git pull --rebase --autostash && git push; then saved=yes; break; fi
+            sleep $((go * 7))
+          done
+          test $saved = yes
