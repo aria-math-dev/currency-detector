@@ -1,25 +1,25 @@
 # Evidence so far
 
-23 samples on 5 days, 229 minutes of live Binance prices, 7,471,166 prices, from 2026-12-25T10:27 to 2026-12-29T19:24 UTC. This file is written by `python main.py evidence`.
+24 samples on 6 days, 239 minutes of live Binance prices, 7,681,976 prices, from 2026-12-25T10:27 to 2026-12-30T00:58 UTC. This file is written by `python main.py evidence`.
 
 A loop paid at a 0.01% fee for 7.38% to 42.58% of the time, depending on the sample (median 20.6%).
 
 ## Could you have taken the money?
 
-1,030 gaps promised at least one cent each, 40.55 dollars together.
+1,047 gaps promised at least one cent each, 41.03 dollars together.
 
 | Orders | Delay | Gaps traded | Dollars | Samples that made money | Average per sample (95% range) |
 |---|---|---|---|---|---|
-| one order after the other | 0 ms | 1,030 | +40.50 | 23 of 23 | +1.76 (+1.14 to +2.38) |
-| one order after the other | 10 ms | 1,030 | −18.16 | 3 of 23 | −0.79 (−1.20 to −0.38) |
-| one order after the other | 50 ms | 1,030 | −26.77 | 1 of 23 | −1.16 (−1.66 to −0.67) |
-| one order after the other | 200 ms | 1,030 | −34.73 | 0 of 23 | −1.51 (−2.03 to −0.99) |
-| one order after the other | 144 ms, measured from the computer that took the samples | 1,030 | −31.83 | 1 of 23 | −1.38 (−1.95 to −0.82) |
-| all orders at once | 0 ms | 1,030 | +40.54 | 23 of 23 | +1.76 (+1.14 to +2.39) |
-| all orders at once | 10 ms | 1,030 | −37.25 | 0 of 23 | −1.62 (−2.14 to −1.10) |
-| all orders at once | 50 ms | 1,030 | −59.91 | 0 of 23 | −2.60 (−3.44 to −1.77) |
-| all orders at once | 200 ms | 1,030 | −74.66 | 0 of 23 | −3.25 (−4.31 to −2.18) |
-| all orders at once | 144 ms, measured from the computer that took the samples | 1,030 | −69.33 | 0 of 23 | −3.01 (−3.98 to −2.05) |
+| one order after the other | 0 ms | 1,047 | +40.98 | 24 of 24 | +1.71 (+1.10 to +2.31) |
+| one order after the other | 10 ms | 1,047 | −18.23 | 3 of 24 | −0.76 (−1.16 to −0.36) |
+| one order after the other | 50 ms | 1,047 | −26.91 | 1 of 24 | −1.12 (−1.60 to −0.64) |
+| one order after the other | 200 ms | 1,047 | −35.41 | 0 of 24 | −1.48 (−1.97 to −0.98) |
+| one order after the other | 144 ms, measured from the computer that took the samples | 1,047 | −32.40 | 1 of 24 | −1.35 (−1.90 to −0.80) |
+| all orders at once | 0 ms | 1,047 | +41.02 | 24 of 24 | +1.71 (+1.10 to +2.32) |
+| all orders at once | 10 ms | 1,047 | −37.73 | 0 of 24 | −1.57 (−2.08 to −1.07) |
+| all orders at once | 50 ms | 1,047 | −60.28 | 0 of 24 | −2.51 (−3.33 to −1.69) |
+| all orders at once | 200 ms | 1,047 | −75.39 | 0 of 24 | −3.14 (−4.18 to −2.10) |
+| all orders at once | 144 ms, measured from the computer that took the samples | 1,047 | −69.86 | 0 of 24 | −2.91 (−3.86 to −1.96) |
 
 ## Would better rules help?
 
@@ -42,15 +42,15 @@ Before each sample it picks the rules that earned most in all samples before it.
 
 | Orders | Delay | Trading every gap | Trading only when the past says so | Samples it traded in |
 |---|---|---|---|---|
-| one order after the other | 10 ms | −18.16 | −0.48 | 1 of 23 |
-| one order after the other | 50 ms | −26.77 | +0.00 | 0 of 23 |
-| one order after the other | 200 ms | −34.73 | +0.00 | 0 of 23 |
-| one order after the other | 144 ms, measured from the computer that took the samples | −31.83 | −0.48 | 1 of 23 |
-| all orders at once | 10 ms | −37.25 | −1.12 | 2 of 23 |
-| all orders at once | 50 ms | −59.91 | +0.00 | 0 of 23 |
-| all orders at once | 200 ms | −74.66 | +0.00 | 0 of 23 |
-| all orders at once | 144 ms, measured from the computer that took the samples | −69.33 | −0.73 | 1 of 23 |
+| one order after the other | 10 ms | −18.23 | −0.48 | 1 of 24 |
+| one order after the other | 50 ms | −26.91 | +0.00 | 0 of 24 |
+| one order after the other | 200 ms | −35.41 | +0.00 | 0 of 24 |
+| one order after the other | 144 ms, measured from the computer that took the samples | −32.40 | −0.48 | 1 of 24 |
+| all orders at once | 10 ms | −37.73 | −1.12 | 2 of 24 |
+| all orders at once | 50 ms | −60.28 | +0.00 | 0 of 24 |
+| all orders at once | 200 ms | −75.39 | +0.00 | 0 of 24 |
+| all orders at once | 144 ms, measured from the computer that took the samples | −69.86 | −0.73 | 1 of 24 |
 
-Highest fee per trade any loop could survive, rupee and Binance together: 0.22043% (median 0.1267%, 23 samples).
+Highest fee per trade any loop could survive, rupee and Binance together: 0.22043% (median 0.1267%, 24 samples).
 
-Highest fee per trade any loop could survive, forex: 0.00367% (median 0%, 12 samples).
+Highest fee per trade any loop could survive, forex: 0.00367% (median 0%, 13 samples).
