@@ -75,7 +75,7 @@ A second pretend trader sends all orders at once. That is faster, but it needs m
 
 `risk.py` stops an account that lost too much, lost too often in a row, or when somebody creates a file named `STOP`.
 
-**The result:** in 30 days of real trades it only earned on average when trading was free. With a fee of 0.01% or more it lost.
+**The result:** in a year of real trades it only earned on average when trading was free. With a fee of 0.01% or more it lost.
 
 ## Questions to expect
 

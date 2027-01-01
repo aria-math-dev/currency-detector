@@ -6,6 +6,16 @@
 
 Finds loops of currency trades that end with more money than they started with, after the spread, fees and order size. It uses Bellman-Ford negative cycle detection, on real prices from three markets. New to this? Start with **[the project explained from zero](docs/explained.md)**.
 
+## About
+
+Suppose you change dollars to euros, euros to pounds, and pounds back to dollars. If the three rates do not quite agree, you could end with more dollars than you started with. That is currency arbitrage, and this project looks for such loops in real prices.
+
+It treats currencies as points on a map and exchange rates as the roads between them, so finding a profitable loop becomes a known graph problem. It then asks the harder question: would the profit survive fees, order sizes and the delay before an order arrives?
+
+It is a study and teaching project for anyone curious about algorithms or markets. It never places a real order, and its own results show that an ordinary account would lose money.
+
+## Markets
+
 | Market | Source | Currencies | How it arrives |
 |---|---|---|---|
 | Crypto and rupee | Binance, joined with the rupee order books of CoinDCX (India) | 18, with INR | Binance pushes about 500 to 1,700 prices a second, the rupee is asked every 3 seconds |
@@ -14,7 +24,7 @@ Finds loops of currency trades that end with more money than they started with, 
 
 None of them needs an account or a key.
 
-**Result:** the gaps are real, but they only pay if trading is free. In 30 days of real Binance trades (187 million), the best loop of 3 trades was tried again one second later: +0.007% on average without a fee, −0.008% at a fee of 0.01%, and −0.37% at the 0.1% that an ordinary account pays.
+**Result:** the gaps are real, but they only pay if trading is free. In a year of real Binance trades (1.97 billion), the best loop of 3 trades was tried again one second later: +0.008% on average without a fee, −0.005% at a fee of 0.01%, and −0.30% at the 0.1% that an ordinary account pays.
 
 The map shows both sides: the best loop at the chosen fee, and three of the best loops with real fees, which stay in place all the time. Green is a profit, red is a loss, and every arrow has its rate.
 
@@ -85,15 +95,15 @@ Five minutes of live Binance prices, 25 December 2026, 07:53 to 07:58 UTC: 514,6
 | 0.01% | 50.8% of scans | 42.8% of the time |
 | 0.02% or more | 0% of scans | |
 
-**Would it have paid?** Binance publishes every past trade and says who was in a hurry, so the bid and the ask can be read from it. `python main.py history` looks for seconds in which all three trades of a loop really happened at prices that pay, and then tries the same loop one second later. 25 November to 24 December 2026, 97 pairs:
+**Would it have paid?** Binance publishes every past trade and says who was in a hurry, so the bid and the ask can be read from it. `python main.py history` looks for seconds in which all three trades of a loop really happened at prices that pay, and then tries the same loop one second later. 25 December 2025 to 24 December 2026, 97 pairs, 1.97 billion trades:
 
-| Fee per trade | Seconds in which a loop paid | Tried one second later | Tries that won | Average per try |
-|---|---|---|---|---|
-| 0% | 68.3% | 258,304 | 69.5% | +0.0069% |
-| 0.01% | 16.5% | 49,911 | 50.2% | −0.0077% |
-| 0.02% | 1.67% | 5,349 | 15.0% | −0.0517% |
-| 0.05% | 0.148% | 668 | 11.2% | −0.1822% |
-| 0.1% | 0.0255% | 160 | 9.4% | −0.3662% |
+| Fee per trade | Seconds in which a loop paid | Tried one second later | Tries that won | Average per try | Days with a profit |
+|---|---|---|---|---|---|
+| 0% | 63.9% | 1,950,956 | 73.3% | +0.0077% | 365 of 365 |
+| 0.01% | 13.9% | 329,305 | 56.2% | −0.0054% | 80 of 365 |
+| 0.02% | 1.07% | 30,367 | 17.1% | −0.0466% | 8 of 365 |
+| 0.05% | 0.0768% | 3,352 | 13.3% | −0.1523% | 20 of 365 |
+| 0.1% | 0.0117% | 762 | 11.7% | −0.2972% | 6 of 365 |
 
 This finds too many loops rather than too few, because prices can move within a second. The page has the newest version of this table.
 
@@ -108,7 +118,7 @@ This finds too many loops rather than too few, because prices can move within a 
 | 12:38 | 5 | 14 | one after the other | +0.21 | −0.29 | −0.84 | −0.29 |
 | | | | all at once | +0.21 | −0.56 | −1.32 | −0.65 |
 
-The second run made money even with a delay: one loop through the Turkish lira, TRX and the yen stayed open for minutes. So single runs prove little, and the 30 days above count for more. An ordinary account would have lost in all three, because it pays ten times this fee.
+The second run made money even with a delay: one loop through the Turkish lira, TRX and the yen stayed open for minutes. So single runs prove little, and the year above counts for more. An ordinary account would have lost in all three, because it pays ten times this fee.
 
 Earlier versions of this page showed larger amounts, both up and down. The pretend trader then took the same offer again whenever a gap closed and reopened within milliseconds. Now it takes each offer once.
 
@@ -155,7 +165,9 @@ The first row is the best case: prices arrive back to back, so everything is sti
 
 ## Putting it on the internet
 
-By default only your own computer can connect. To let others in, set a password in the environment variable `ARBITRAGE_PASSWORD` and add `--host 0.0.0.0`. Without a password it refuses to start. The password travels unprotected over plain HTTP, so also give it your own certificate: `--certificate cert.pem --key key.pem`. Then it speaks HTTPS.
+**The recorded demo** is one file, `docs/index.html`, with no server behind it. It is live at <https://aria-math-dev.github.io/currency-detector/>. To publish your own copy, fork this repository, open Settings > Pages, choose "Deploy from a branch", and pick `main` and `/docs`. To put newer prices in it, run Actions > Record real prices.
+
+**The live screen** needs a computer that keeps `python main.py serve` running, so GitHub Pages cannot host it. By default only your own computer can connect. To let others in, set a password in the environment variable `ARBITRAGE_PASSWORD` and add `--host 0.0.0.0`. Without a password it refuses to start. The password travels unprotected over plain HTTP, so also give it your own certificate: `--certificate cert.pem --key key.pem`. Then it speaks HTTPS.
 
 Everybody who looks at the same market and fee gets the same drawing. With 400 visitors at once, the server drew each update only once and nobody was turned away. Up to 500 can connect.
 
