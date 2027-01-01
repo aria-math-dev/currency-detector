@@ -6,6 +6,16 @@
 
 Finds loops of currency trades that end with more money than they started with, after the spread, fees and order size. It uses Bellman-Ford negative cycle detection, on real prices from three markets. New to this? Start with **[the project explained from zero](docs/explained.md)**.
 
+## About
+
+Suppose you change dollars to euros, euros to pounds, and pounds back to dollars. If the three rates do not quite agree, you could end with more dollars than you started with. That is currency arbitrage, and this project looks for such loops in real prices.
+
+It treats currencies as points on a map and exchange rates as the roads between them, so finding a profitable loop becomes a known graph problem. It then asks the harder question: would the profit survive fees, order sizes and the delay before an order arrives?
+
+It is a study and teaching project for anyone curious about algorithms or markets. It never places a real order, and its own results show that an ordinary account would lose money.
+
+## Markets
+
 | Market | Source | Currencies | How it arrives |
 |---|---|---|---|
 | Crypto and rupee | Binance, joined with the rupee order books of CoinDCX (India) | 18, with INR | Binance pushes about 500 to 1,700 prices a second, the rupee is asked every 3 seconds |
