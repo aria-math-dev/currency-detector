@@ -102,13 +102,13 @@ def main():
         print("Built the C++ engine" if engine.load() else "Built, but this Python cannot load it")
         return
 
+    if options.command in ("watch", "record", "sample", "history", "page") and engine.library is None:
+        sys.exit("Error: this needs the C++ engine. Run: python main.py build")
+
     if options.command == "page":
         write_page()
         print("Wrote docs/index.html")
         return
-
-    if options.command in ("watch", "record", "sample", "history") and engine.library is None:
-        sys.exit("Error: this needs the C++ engine. Run: python main.py build")
 
     if options.command == "record":
         try:

@@ -111,7 +111,8 @@ class Market:
 
 
 def best_loops(edges, want, shortest, limit):
-    """Same answer as search.best_loops. Nothing is shared, so many visitors can ask at once."""
+    """Like search.best_loops. Both stop after a step limit, and in a large market this one gets further,
+    so the two can pick different loops. Nothing is shared, so many visitors can ask at once."""
     if library is None or not edges:
         loops, finished = search.best_loops(edges, want, shortest, limit)
     else:
