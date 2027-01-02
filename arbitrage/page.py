@@ -249,7 +249,7 @@ def page_start(extra_head=""):
     return (f'<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width,initial-scale=1">'
             f"<title>Currency arbitrage detector</title>"
-            f'<meta name="claude:search" content="Moving dark trading screen for a currency arbitrage detector. '
+            f'<meta name="description" content="Moving dark trading screen for a currency arbitrage detector. '
             f"Real prices tick, and a circle of all currencies lights up green when a profitable loop "
             f'opens. Pick a market and a fee, or pause it.">'
             f'<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&amp;display=swap">'
