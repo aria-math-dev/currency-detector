@@ -145,7 +145,9 @@ How a pretend trade works:
 | 50 ms | −35.86 | −82.17 | 1 and 0 of 36 |
 | 200 ms | −49.04 | −104.82 | 0 and 0 of 36 |
 
-No tested delay of 10 ms or more made money overall. At 10 ms or more, none of 15 trading rules earned anything on the first half of the gaps. GitHub skips many scheduled runs, so this is about six hours spread over eight days, not a continuous week. Every sample is on the **[evidence branch](https://github.com/aria-math-dev/currency-detector/tree/evidence)**.
+![Share of gaps that still made money after a delay, with the total dollars at each delay](docs/delay.svg)
+
+At 10 ms about half of the gaps still paid, yet the total was a loss: the gaps that failed cost more than the others earned. No tested delay of 10 ms or more made money overall. At 10 ms or more, none of 15 trading rules earned anything on the first half of the gaps. GitHub skips many scheduled runs, so this is about six hours spread over eight days, not a continuous week. Every sample is on the **[evidence branch](https://github.com/aria-math-dev/currency-detector/tree/evidence)**.
 
 ## Low latency engine
 

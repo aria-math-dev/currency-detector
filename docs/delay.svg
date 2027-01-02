@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="440" viewBox="0 0 720 440" font-family="system-ui, sans-serif">
+<rect width="720" height="440" fill="#ffffff"/>
+<text x="16" y="30" font-size="18" fill="#191919" text-anchor="start">Share of gaps that still made money after a delay</text>
+<text x="16" y="52" font-size="13" fill="#666666" text-anchor="start">1,529 gaps from live Binance prices, 0.01% fee, pretend trades</text>
+<rect x="16" y="66" width="12" height="12" rx="2" fill="#257de0"/>
+<text x="34" y="77" font-size="13" fill="#191919" text-anchor="start">One order after the other</text>
+<rect x="236" y="66" width="12" height="12" rx="2" fill="#f47230"/>
+<text x="254" y="77" font-size="13" fill="#191919" text-anchor="start">All orders at once</text>
+<path d="M64 344H704" stroke="#e6e6e6"/>
+<text x="54" y="348.0" font-size="13" fill="#666666" text-anchor="end">0%</text>
+<path d="M64 284H704" stroke="#e6e6e6"/>
+<text x="54" y="288.0" font-size="13" fill="#666666" text-anchor="end">25%</text>
+<path d="M64 224H704" stroke="#e6e6e6"/>
+<text x="54" y="228.0" font-size="13" fill="#666666" text-anchor="end">50%</text>
+<path d="M64 164H704" stroke="#e6e6e6"/>
+<text x="54" y="168.0" font-size="13" fill="#666666" text-anchor="end">75%</text>
+<path d="M64 104H704" stroke="#e6e6e6"/>
+<text x="54" y="108.0" font-size="13" fill="#666666" text-anchor="end">100%</text>
+<path d="M91 344v-236q0 -4 4 -4h44q4 0 4 4V344z" fill="#257de0"/>
+<text x="117.0" y="97" font-size="13" fill="#191919" text-anchor="middle">100%</text>
+<path d="M145 344v-236q0 -4 4 -4h44q4 0 4 4V344z" fill="#f47230"/>
+<text x="171.0" y="97" font-size="13" fill="#191919" text-anchor="middle">100%</text>
+<text x="144.0" y="366" font-size="13" fill="#191919" text-anchor="middle">0 ms</text>
+<text x="144.0" y="410" font-size="13" fill="#191919" text-anchor="middle">+59.95 / +60.00</text>
+<path d="M251 344v-125.026q0 -4 4 -4h44q4 0 4 4V344z" fill="#257de0"/>
+<text x="277.0" y="207.974" font-size="13" fill="#191919" text-anchor="middle">54%</text>
+<path d="M305 344v-139.152q0 -4 4 -4h44q4 0 4 4V344z" fill="#f47230"/>
+<text x="331.0" y="193.848" font-size="13" fill="#191919" text-anchor="middle">60%</text>
+<text x="304.0" y="366" font-size="13" fill="#191919" text-anchor="middle">10 ms</text>
+<text x="304.0" y="410" font-size="13" fill="#191919" text-anchor="middle">−22.71 / −48.85</text>
+<path d="M411 344v-98.0275q0 -4 4 -4h44q4 0 4 4V344z" fill="#257de0"/>
+<text x="437.0" y="234.973" font-size="13" fill="#191919" text-anchor="middle">43%</text>
+<path d="M465 344v-104.777q0 -4 4 -4h44q4 0 4 4V344z" fill="#f47230"/>
+<text x="491.0" y="228.223" font-size="13" fill="#191919" text-anchor="middle">45%</text>
+<text x="464.0" y="366" font-size="13" fill="#191919" text-anchor="middle">50 ms</text>
+<text x="464.0" y="410" font-size="13" fill="#191919" text-anchor="middle">−35.86 / −82.17</text>
+<path d="M571 344v-73.5409q0 -4 4 -4h44q4 0 4 4V344z" fill="#257de0"/>
+<text x="597.0" y="259.459" font-size="13" fill="#191919" text-anchor="middle">32%</text>
+<path d="M625 344v-84.5284q0 -4 4 -4h44q4 0 4 4V344z" fill="#f47230"/>
+<text x="651.0" y="248.472" font-size="13" fill="#191919" text-anchor="middle">37%</text>
+<text x="624.0" y="366" font-size="13" fill="#191919" text-anchor="middle">200 ms</text>
+<text x="624.0" y="410" font-size="13" fill="#191919" text-anchor="middle">−49.04 / −104.82</text>
+<text x="384.0" y="388" font-size="13" fill="#666666" text-anchor="middle">Delay before each order reaches the exchange</text>
+<text x="384.0" y="430" font-size="13" fill="#666666" text-anchor="middle">Total dollars from trading every gap: one after the other / all at once</text>
+</svg>
