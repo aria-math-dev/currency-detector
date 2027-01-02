@@ -136,7 +136,16 @@ How a pretend trade works:
 
 **The other two markets**, recorded at 08:35 UTC. Forex: no loop paid even without a fee, because the banks' spreads are wider than any gap. Rupee: a loop always paid before fees, but none survived a fee above 0.18% per trade, and CoinDCX charges 0.59% on rupee pairs.
 
-A few minutes are a check, not a study. A job on GitHub takes a ten-minute sample up to twice an hour until 1 January 2027 and keeps the result on the **[evidence branch](https://github.com/aria-math-dev/currency-detector/tree/evidence)**. It also tests whether better trading rules would help, choosing them on one half of the gaps and judging them on the other, and follows a trader who stays out when nothing earned in the samples before.
+**A week of samples.** A job on GitHub watched live prices from 25 December 2026 to 1 January 2027: 36 samples, 358 minutes, 12.3 million prices, 1,529 gaps worth at least one cent, at a 0.01% fee. Dollars from pretend trading every gap:
+
+| Delay per order | One after the other | All at once | Samples that made money |
+|---|---|---|---|
+| 0 ms | +59.95 | +60.00 | 36 and 36 of 36 |
+| 10 ms | −22.71 | −48.85 | 5 and 2 of 36 |
+| 50 ms | −35.86 | −82.17 | 1 and 0 of 36 |
+| 200 ms | −49.04 | −104.82 | 0 and 0 of 36 |
+
+The profit exists only with no delay at all. At 10 ms or more, none of 15 trading rules earned anything on the first half of the gaps. GitHub skips many scheduled runs, so this is about six hours spread over eight days, not a continuous week. Every sample is on the **[evidence branch](https://github.com/aria-math-dev/currency-detector/tree/evidence)**.
 
 ## Low latency engine
 
